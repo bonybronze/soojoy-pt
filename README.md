@@ -1,4 +1,4 @@
-# SOOJOY//PT · 容器化 AI 渗透测试控制台
+# SOOJOY.AI 渗透测试控制台
 
 终端式 Web 控制台：AI Agent 自动编排 + 容器化 Kali 执行环境 + 技能库 + 反弹 Shell + 九章客户报告。
 
