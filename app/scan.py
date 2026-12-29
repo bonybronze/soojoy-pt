@@ -23,6 +23,7 @@ from . import agent, events, guard, tools
 from .kali import kali
 from .runtime_settings import REPORTS_DIR, runtime
 
+# Web 指纹探测脚本（__HOST__ 占位，避免 f-string 花括号转义）。
 _WEB_SCRIPT = r'''set +e
 HOST=__HOST__
 PORT=__PORT__
@@ -111,6 +112,7 @@ def _md_to_html(md: str) -> str:
             out.append("<hr>")
             i += 1
             continue
+        # 表格：当前行含 |，下一行为 |---| 分隔行
         if ("|" in line and i + 1 < n and "-" in lines[i + 1]
                 and re.match(r"^\s*\|?[\s:\-\|]+\|?\s*$", lines[i + 1])):
             header = [c.strip() for c in line.strip("|").split("|")]
@@ -297,6 +299,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         return False
 
     try:
+        # 1) 存活 / DNS
         await _step(tid, "alive", "主机存活与 DNS 解析")
         cmd = (
             f"echo '== DNS =='; getent hosts {host_q} || true; "
@@ -309,6 +312,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
+        # 2) 端口与服务
         await _step(tid, "ports", "端口与服务版本扫描（nmap）", f"深度：{depth}")
         if depth == "quick":
             nmap_cmd = f"nmap -Pn -T4 --open -sV --top-ports 100 {host_q}"
@@ -326,6 +330,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
+        # 3) Web 指纹
         if web_checks:
             await _step(tid, "web", "Web 服务指纹识别")
 
@@ -346,11 +351,13 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
             if await stopped():
                 return
 
+        # 4) 漏洞脚本 / 只读检索
         await _step(tid, "vuln", "漏洞检测与检索")
         if vuln_scripts and depth != "quick":
             vuln_cmd = f"nmap -Pn -T4 --script vuln --top-ports 1000 {host_q}"
             vuln_text = await tools._exec_shell(tid, vuln_cmd, timeout=900, ensure=True)
         else:
+            # 只读漏洞库检索：仅当 searchsploit 已安装，避免本轮下载大体积 exploitdb。
             try:
                 has_ss = await kali.is_installed("searchsploit")
             except Exception:
@@ -377,6 +384,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
+        # 5) 汇总报告
         await _step(tid, "report", "生成中文报告")
         report_md = None
         if ai_summary:
@@ -401,6 +409,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
 
         ports = _extract_ports(ports_text)
         summary = f"扫描完成：{host}，{len(ports)} 个开放端口，报告已生成。"
+        # 先把最后一个步骤标记完成，再发终态，避免前端步骤条停在 running。
         await _step_done(tid, "report", "报告已生成")
         mgr.emit(tid, "report.ready", {
             "id": tid, "host": host, "depth": depth,

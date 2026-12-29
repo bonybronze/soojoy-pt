@@ -4,17 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>SOOJOY.AI · 渗透测试控制台</title>
-  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=20261229d344">
-  <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=20261229d344">
-  <link rel="stylesheet" href="/static/styles.css?v=20261229d344">
+  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=20261230d348">
+  <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=20261230d348">
+  <link rel="stylesheet" href="/static/styles.css?v=20261230d348">
 </head>
 <body class="in-terminal pane-open">
   <div class="bg-layer" aria-hidden="true"></div>
 
   <div class="app">
+    <!-- ============ 最左活动栏（所有导航折叠于此） ============ -->
     <nav class="activity" id="activity">
       <div class="act-logo" title="Soojoy.net">
-        <img src="/static/assets/favicon-mark.png?v=20261229d344" alt="Soojoy" class="act-logo-img"
+        <img src="/static/assets/favicon-mark.png?v=20261230d348" alt="Soojoy" class="act-logo-img"
              onerror="this.style.display='none';this.nextElementSibling.style.display='block'">
         <span class="act-logo-word" style="display:none">S//P</span>
       </div>
@@ -27,9 +28,12 @@
         <button class="nav-item" data-view="hosts" title="维护列表与权限维持（客户服务器/网站：终端、文件、Webshell、反弹监听；AI 拿到权限自动入库、可直接连接）"><span class="ni-ico">▣</span><span class="ni-txt ni-txt-long">维护列表</span><em class="nav-badge" id="host-pending-badge" hidden>0</em></button>
         <button class="nav-item" data-view="tasks" title="任务中心"><span class="ni-ico">≣</span><span class="ni-txt">任务</span></button>
         <button class="nav-item" data-view="tools" title="Kali 工具库"><span class="ni-ico">⬡</span><span class="ni-txt">工具</span></button>
+        <button class="nav-item" data-view="proxy" title="网络代理：全局出口 / 手动代理 / 免费代理源 / 出口 IP 校验 / 故障切换"><span class="ni-ico">🌐</span><span class="ni-txt">代理</span><em class="nav-dot" id="nav-dot-proxy" hidden></em></button>
+        <button class="nav-item" data-view="md5" title="MD5 反查（在线公开字典 / Gromweb / 远端缓存，结果打印在终端）"><span class="ni-ico">#</span><span class="ni-txt">MD5</span></button>
         <button class="nav-item" data-view="reports" title="报告中心"><span class="ni-ico">▤</span><span class="ni-txt">报告</span></button>
         <button class="nav-item" data-view="followup" title="针对历史报告二次渗透：自动一键续打 / 手动编辑后发送"><span class="ni-ico">↻</span><span class="ni-txt">续测</span><em class="nav-tag">NEW</em></button>
         <button class="nav-item" data-view="ask" title="AI 技能问答（只读检索技能库，不执行命令、不扫描目标）"><span class="ni-ico ni-ai">AI</span><span class="ni-txt">问答</span></button>
+        <button class="nav-item" data-view="donate" title="打赏支持（微信 / 支付宝扫码，终端内显示二维码）"><span class="ni-ico">¥</span><span class="ni-txt">打赏</span></button>
         <button class="nav-item" data-view="settings" title="设置（通知 / 更新 / 反馈都在里面）"><span class="ni-ico">⚙</span><span class="ni-txt">设置</span><em class="nav-dot nav-dot-upd" id="nav-dot-update" hidden></em></button>
       </div>
 
@@ -40,7 +44,9 @@
         <div class="sf-ver">v1.0</div>
       </div>
     </nav>
+    <div class="act-mask" id="act-mask"></div>
 
+    <!-- ============ 左侧上下文面板（终端：快捷命令 + Kali 工具树） ============ -->
     <aside class="sidebar" id="sidebar">
       <div class="side-brand">
         <span class="side-panel-title" id="side-panel-title">[TERM] 快捷命令 · Kali 工具</span>
@@ -77,6 +83,7 @@
     </aside>
     <div class="side-mask" id="side-mask"></div>
 
+    <!-- ============ d317 最右侧留言板坞（嵌入 https://www.soojoy.net/w3/，可收起） ============ -->
     <div class="dock-mask" id="dock-mask"></div>
     <aside class="right-dock" id="right-dock" aria-label="聊天室 www.soojoy.net/w3/">
       <div class="dock-brand">
@@ -92,6 +99,7 @@
       </div>
     </aside>
 
+    <!-- ============ 主区 ============ -->
     <div class="main">
       <header class="topbar">
         <button class="hamburger" id="hamburger" aria-label="菜单">☰</button>
@@ -107,9 +115,10 @@
             </span><span class="w3-btn-txt">聊天室</span>
           </button>
           <span class="top-clock" id="clock">--:--:--</span>
-          <button class="btn ghost sm" id="btn-ui-mode" type="button" title="切换到无障碍模式：一句话测目标，自动加白名单并渗透"><svg class="ico-a11y" aria-hidden="true" focusable="false"><use href="#i-a11y"></use></svg>无障碍模式</button>
-          <button class="btn ghost sm" id="btn-wizard">配置向导</button>
+          <button class="btn ghost sm" id="btn-ui-mode" type="button" title="切换到无障碍模式：一句话测目标，自动加白名单并渗透"><svg class="ico-a11y" aria-hidden="true" focusable="false"><use href="#i-a11y"></use></svg><span class="ui-mode-txt">无障碍模式</span></button>
+          <button class="btn ghost sm" id="btn-wizard"><span class="wizard-txt">配置向导</span></button>
         </div>
+        <!-- d38：终端工具条并入顶栏同一行，终端区整体上移 -->
         <div class="tc-bar">
           <div class="tc-bar-title">
             <span class="lamp r"></span><span class="lamp y"></span><span class="lamp g"></span>
@@ -128,6 +137,7 @@
 
       <main class="content">
 
+        <!-- ===== 终端工作台（默认） ===== -->
         <section class="view active" id="view-terminal">
           <div class="term-console">
             <div class="tc-screen" id="tc-screen">
@@ -154,9 +164,10 @@
           </div>
         </section>
 
+        <!-- ===== 仪表盘 ===== -->
         <section class="view" id="view-dash">
           <div class="hero card">
-            <div class="hero-logo" id="hero-logo"></div>
+            <div class="hero-logo" id="hero-logo"><!-- 随机站点 logo 注入 --></div>
             <div class="hero-text">
               <h1>SOOJOY<span class="green">//</span>PT 渗透测试控制台</h1>
               <p class="dim">Kali · 多 AI 提供商 · 授权白名单 · 输 URL 即可 AI 黑盒渗透：漏洞验证、弱口令爆破、反弹 Shell 复现，自动出含凭据与 PoC 的客户报告。</p>
@@ -207,6 +218,7 @@
           </div>
         </section>
 
+        <!-- ===== AI 黑盒渗透 ===== -->
         <section class="view" id="view-scan">
           <div class="scan-grid">
             <div class="card scan-form">
@@ -264,7 +276,7 @@
                   <textarea id="ai-prompt" class="inp" rows="2"
                     placeholder="例如：重点测登录接口与 SQL 注入，拿到凭据/命令执行后反弹 shell 并保存复现证据；禁止 DoS 与删改业务数据。"></textarea>
                 </label>
-              </div>
+              </div><!-- /panel-ai -->
 
               <div class="form-error" id="scan-error"></div>
 
@@ -312,6 +324,7 @@
           </div>
         </section>
 
+        <!-- ===== 任务中心 ===== -->
         <section class="view" id="view-tasks">
           <div class="tasks-grid">
             <aside class="card task-side">
@@ -342,6 +355,7 @@
           </div>
         </section>
 
+        <!-- ===== 工具库 ===== -->
         <section class="view" id="view-tools">
           <div class="card tools-overview">
             <div>
@@ -370,6 +384,7 @@
           <div id="tool-categories" class="cat-list"></div>
         </section>
 
+        <!-- ===== 报告中心 ===== -->
         <section class="view" id="view-reports">
           <div class="card">
             <div class="card-h"><span class="tag">[REPORTS]</span> 报告中心
@@ -385,6 +400,7 @@
           </div>
         </section>
 
+        <!-- ===== d339 二次渗透（报告续打：自动 / 手动） ===== -->
         <section class="view" id="view-followup">
           <div class="fu-wrap">
             <div class="card">
@@ -469,6 +485,7 @@
           </div>
         </section>
 
+        <!-- ===== d339 使用说明 ===== -->
         <section class="view" id="view-help">
           <div class="help-wrap">
             <div class="card">
@@ -532,6 +549,8 @@
           </div>
         </section>
 
+        <!-- ===== 设置 ===== -->
+        <!-- ===== AI 技能问答（只读检索，不执行命令 / 不扫描目标） ===== -->
         <section class="view" id="view-ask">
           <div class="ask-wrap">
             <div class="ask-top card">
@@ -711,6 +730,163 @@
           </div>
         </section>
 
+        <section class="view" id="view-proxy">
+          <div class="settings-grid">
+            <div class="card px-status-card">
+              <div class="card-h"><span class="tag">[NET]</span> 全局网络代理 · 出口 IP 校验</div>
+              <div class="px-banner" id="px-banner" hidden></div>
+              <div class="px-ip-grid">
+                <div class="px-ip-box">
+                  <span class="px-ip-l">真实出口 IP（强制直连探测）</span>
+                  <b id="px-direct-ip" class="mono">—</b>
+                  <span class="dim small" id="px-direct-meta"></span>
+                </div>
+                <div class="px-arrow">⇄</div>
+                <div class="px-ip-box">
+                  <span class="px-ip-l">当前代理出口 IP</span>
+                  <b id="px-proxy-ip" class="mono">—</b>
+                  <span class="dim small" id="px-proxy-meta"></span>
+                </div>
+              </div>
+              <div class="px-status-row">
+                <span class="badge" id="px-health">检测中…</span>
+                <span class="dim small" id="px-reason"></span>
+                <span class="px-spacer"></span>
+                <button class="btn" id="px-btn-check" type="button">立即检测出口</button>
+              </div>
+              <div class="seg px-mode-seg" id="px-mode-seg">
+                <button type="button" data-mode="direct">真实 IP（直连）</button>
+                <button type="button" data-mode="proxy">全局代理</button>
+              </div>
+              <p class="hint">代理对控制台自身的 AI 调用、在线接口以及 Kali 扫描工具生效；内网地址（127.0.0.1 / 10·172·192.168 / kali 容器）自动旁路，不经过代理。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[MANUAL]</span> 手动代理（HTTP / HTTPS / SOCKS5，可带账号密码）</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">类型</span>
+                  <select id="px-m-scheme" class="inp">
+                    <option value="http">HTTP</option>
+                    <option value="https">HTTPS</option>
+                    <option value="socks5">SOCKS5</option>
+                  </select>
+                </label>
+                <label class="field"><span class="field-l">主机 / IP</span>
+                  <input id="px-m-host" class="inp mono" autocomplete="off" placeholder="如 1.2.3.4 或 proxy.example.com">
+                </label>
+                <label class="field"><span class="field-l">端口</span>
+                  <input id="px-m-port" class="inp mono" inputmode="numeric" placeholder="8080">
+                </label>
+                <label class="field"><span class="field-l">用户名（可选）</span>
+                  <input id="px-m-user" class="inp mono" autocomplete="off">
+                </label>
+                <label class="field"><span class="field-l">密码（可选）</span>
+                  <input id="px-m-pass" class="inp mono" type="password" autocomplete="new-password" placeholder="留空表示不修改">
+                </label>
+              </div>
+              <div class="form-error" id="px-manual-err"></div>
+              <div class="actions">
+                <button class="btn" id="px-btn-test-manual" type="button">测试该代理</button>
+                <button class="btn primary" id="px-btn-save-manual" type="button">保存并启用</button>
+              </div>
+              <div class="hint" id="px-manual-hint"></div>
+            </div>
+
+            <div class="card vpn-card">
+              <div class="card-h"><span class="tag">[VPN]</span> Virtual Private Network 虚拟专网（客户自配 · 三层全局出口）</div>
+              <p class="dim small">在 Kali 容器内建立 WireGuard / OpenVPN 隧道，扫描的全部 IP 流量（含 SYN / ICMP / UDP 原始包，取决于服务商）都从 VPN 节点出口，弥补 HTTP/SOCKS 代理只能转发 TCP 的限制。配置仅存本机数据卷 <code>/data/vpn/</code>（权限 600），不上传、不内置任何服务商；可从 VPN 服务商或自建服务器导出 <code>.conf</code> / <code>.ovpn</code>。</p>
+              <div class="seg px-mode-seg" id="vpn-type-seg" style="grid-template-columns:1fr 1fr;max-width:360px">
+                <button type="button" data-vtype="wireguard" class="active">WireGuard</button>
+                <button type="button" data-vtype="openvpn">OpenVPN</button>
+              </div>
+              <label class="field" style="margin-top:12px"><span class="field-l">配置内容（粘贴完整 .conf / .ovpn，或点右侧载入文件）</span>
+                <div class="vpn-file-row">
+                  <input type="file" id="vpn-file" accept=".conf,.ovpn,.txt" class="inp vpn-file-input">
+                  <button class="btn" id="vpn-btn-reveal" type="button">载入已保存配置</button>
+                </div>
+                <textarea id="vpn-conf" class="inp mono vpn-conf" rows="9" spellcheck="false" placeholder=""></textarea>
+              </label>
+              <div id="vpn-ovpn-auth" hidden>
+                <div class="px-form-grid">
+                  <label class="field"><span class="field-l">OpenVPN 用户名</span><input id="vpn-user" class="inp mono" autocomplete="off"></label>
+                  <label class="field"><span class="field-l">OpenVPN 密码</span><input id="vpn-pass" class="inp mono" type="password" autocomplete="new-password" placeholder="留空表示不修改"></label>
+                </div>
+              </div>
+              <label class="switch-line"><input type="checkbox" id="vpn-auto"> 控制台启动后自动连接（默认关闭；连接失败不影响控制台与扫描）</label>
+              <label class="switch-line"><input type="checkbox" id="vpn-egress"> 控制台后端（AI 调用 / 在线接口 / 更新）也经此 VPN 出网：连接后在 Kali 启动仅内网可达的 HTTP 转发代理，控制台流量走隧道（仅 TCP/HTTP(S)；SYN/ICMP/UDP 等原始包仍只在 Kali 扫描侧接管）。开启期间该出口临时优先于上方“全局代理”，断开 VPN 后自动恢复原代理/直连，不会残留不可达代理</label>
+              <div class="px-status-row" id="vpn-egress-row" hidden>
+                <span class="badge" id="vpn-egress-health">未开启</span>
+                <span class="dim small" id="vpn-egress-info"></span>
+              </div>
+              <div class="px-status-row">
+                <span class="badge" id="vpn-health">未连接</span>
+                <span class="dim small" id="vpn-reason"></span>
+                <span class="px-spacer"></span>
+                <span class="dim small">Kali 出口：<b class="mono" id="vpn-exit-ip">—</b></span>
+              </div>
+              <div class="actions">
+                <button class="btn" id="vpn-btn-install" type="button">安装 VPN 客户端</button>
+                <button class="btn" id="vpn-btn-save" type="button">保存配置</button>
+                <button class="btn primary" id="vpn-btn-connect" type="button">连接 VPN</button>
+                <button class="btn ghost" id="vpn-btn-disconnect" type="button" disabled>断开</button>
+              </div>
+              <div id="vpn-env" class="vpn-env"></div>
+              <pre class="px-log" id="vpn-log" hidden></pre>
+              <div class="px-warn">⚠️ VPN 隧道建立在 Kali 扫描容器，扫描 / 工具的全部 IP 流量（含 SYN/ICMP/UDP）经隧道出口；控制台自身的 AI 与在线接口默认仍走上方“全局代理 / 直连”，勾选上方“控制台后端也经此 VPN 出网”后，会经 Kali 上的 HTTP 转发代理走隧道（仅 TCP/HTTP(S)，UDP/ICMP 不覆盖）。本机 compose 已为 kali 映射 <code>/dev/net/tun</code>；若环境检测仍提示缺失，需在 <code>docker-compose.yml</code> 的 kali 服务加 <code>devices: [/dev/net/tun]</code> 并重建容器（飞牛 fnOS / Windows Docker 同样需放行 TUN）。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[FREE]</span> 免费代理源（拉取 → 并发校验 → 按延迟选最快）</div>
+              <label class="switch-line"><input type="checkbox" id="px-f-enabled"> 启用免费代理源</label>
+              <label class="switch-line"><input type="checkbox" id="px-f-auto"> 定时自动刷新，并在故障时自动切换最快节点</label>
+              <div class="px-inline">
+                <label class="field"><span class="field-l">刷新间隔（分钟）</span><input id="px-f-interval" class="inp mono" type="number" min="5" max="1440"></label>
+                <label class="field"><span class="field-l">校验超时（秒）</span><input id="px-f-timeout" class="inp mono" type="number" min="3" max="30"></label>
+                <label class="field"><span class="field-l">候选上限</span><input id="px-f-max" class="inp mono" type="number" min="20" max="500"></label>
+                <button class="btn primary" id="px-btn-refresh" type="button">立即拉取并校验</button>
+              </div>
+              <div class="px-progress" id="px-free-progress" hidden>
+                <div class="progress"><i id="px-free-bar"></i></div>
+                <span class="dim small" id="px-free-msg"></span>
+              </div>
+              <div class="table-wrap">
+                <table class="table px-table">
+                  <thead><tr><th>协议</th><th>代理地址</th><th>出口 IP</th><th>地区 / ISP</th><th>延迟</th><th>操作</th></tr></thead>
+                  <tbody id="px-free-tbody">
+                    <tr><td colspan="6" class="dim small">尚未刷新。点“立即拉取并校验”，免费代理存活率低，可能需要多次刷新。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <label class="field" style="margin-top:12px"><span class="field-l">自定义源（每行一个纯文本 ip:port 列表 URL，仅 http(s)；可粘贴你自己的订阅/采集地址）</span>
+                <textarea id="px-f-custom" class="inp mono" rows="2" placeholder="https://example.com/proxy-list.txt"></textarea>
+              </label>
+              <div class="actions"><button class="btn" id="px-btn-save-free" type="button">保存免费源设置</button></div>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[ADV]</span> 故障策略与 Kali 扫描</div>
+              <label class="switch-line"><input type="checkbox" id="px-strict">
+                <span><b class="red">严格防泄露（kill-switch）</b>：代理失效时断开全部外部出网、绝不回退真实 IP（默认关闭 = 失效自动回退真实 IP 并红色告警，优先可用性）。</span>
+              </label>
+              <label class="switch-line"><input type="checkbox" id="px-kali">
+                <span>对 Kali 扫描工具注入代理环境变量（curl / wget / ffuf / sqlmap 等尊重 http_proxy 的工具）。</span>
+              </label>
+              <label class="switch-line"><input type="checkbox" id="px-nmap">
+                <span>代理模式下把 nmap 自动降级为 TCP connect 扫描（<code>-sT -Pn</code>）；SYN / ICMP / UDP 等原始包无法经 HTTP/SOCKS 代理。</span>
+              </label>
+              <label class="switch-line"><input type="checkbox" id="px-pc">
+                <span>用 proxychains-ng 透明包装 Kali 的 TCP 工具（含 nmap -sT）；需先在 Kali 安装 proxychains4 并下发当前代理。</span>
+              </label>
+              <div class="actions">
+                <button class="btn" id="px-btn-pc" type="button">安装并下发代理到 Kali（proxychains）</button>
+                <button class="btn primary" id="px-btn-save-adv" type="button">保存高级设置</button>
+              </div>
+              <div class="hint" id="px-pc-hint"></div>
+              <div class="px-warn">⚠️ 免费公开代理存活率低、延迟高，且可能篡改或窃取明文流量，<b>切勿在免费代理上输入登录密码、API Key 或发送客户敏感数据</b>。HTTP/SOCKS 代理只能转发 TCP；若要隐藏 ICMP/SYN 原始扫描与全部流量，需要 VPN / 透明网关（如 WireGuard），可作为后续增强。</div>
+            </div>
+          </div>
+        </section>
+
         <section class="view" id="view-settings">
           <div class="settings-grid">
             <div class="card settings-entry-card">
@@ -876,6 +1052,7 @@
           </div>
         </section>
 
+        <!-- ===== d28 邮件通知 ===== -->
         <section class="view" id="view-notify-mail">
           <div class="settings-grid">
             <div class="card">
@@ -945,6 +1122,7 @@
           </div>
         </section>
 
+        <!-- ===== d28 电话通知 ===== -->
         <section class="view" id="view-notify-call">
           <div class="settings-grid">
             <div class="card">
@@ -1009,6 +1187,7 @@
           </div>
         </section>
 
+        <!-- ===== d30 系统更新 ===== -->
         <section class="view" id="view-update">
           <div class="settings-grid">
             <div class="card">
@@ -1047,6 +1226,7 @@
           </div>
         </section>
 
+        <!-- ===== d31 意见反馈 ===== -->
         <section class="view" id="view-feedback">
           <div class="settings-grid">
             <div class="card">
@@ -1089,6 +1269,7 @@
     </div>
   </div>
 
+  <!-- ============ 首次配置向导 ============ -->
   <div class="modal-mask" id="wizard-mask">
     <div class="modal">
       <div class="modal-h">
@@ -1136,6 +1317,7 @@ localhost
     </div>
   </div>
 
+  <!-- ============ clock 锁屏（d23：网页端大字时钟复刻 + 登录密码解锁） ============ -->
   <div class="lock-overlay" id="lock-overlay" hidden>
     <div class="lock-stage" id="lock-stage">
       <pre class="lock-clock" id="lock-clock" aria-label="当前时间"></pre>
@@ -1163,8 +1345,11 @@ localhost
     </div>
   </div>
 
+  <!-- d334 无障碍图标 sprite（无障碍模式） -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <!-- 标准无障碍（轮椅 ISA）图标：Material Symbols accessible，Apache-2.0 -->
     <defs>
+      <!-- 无障碍欢迎大图标流光：对角亮带循环，spreadMethod=repeat 保证平移一个周期无缝 -->
       <linearGradient id="a11yFlowGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="48" y2="48" spreadMethod="repeat">
         <stop offset="0" stop-color="#1c7a4c"/>
         <stop offset=".30" stop-color="#35c877"/>
@@ -1179,6 +1364,7 @@ localhost
     </symbol>
   </svg>
 
+  <!-- ============ d334 首次安装向导（授权/密码/AI/邮件/白名单/模式） ============ -->
   <div class="ob-mask" id="onboard-mask" hidden>
     <div class="ob-card" role="dialog" aria-modal="true" aria-label="安装向导">
       <div class="ob-head">
@@ -1299,6 +1485,7 @@ localhost
     </div>
   </div>
 
+  <!-- ============ d334 无障碍模式：全屏 AI 助手（自动加白名单 + 自动渗透） ============ -->
   <div class="nv-app" id="novice-app" hidden>
     <header class="nv-top">
       <div class="nv-brand">
@@ -1327,6 +1514,7 @@ localhost
 
   <div class="toast-wrap" id="toast-wrap"></div>
 
+  <!-- ============ d332 远端强制更新遮罩（不可关闭；更新到达标版本后自动解除） ============ -->
   <div class="force-mask" id="force-mask" hidden role="dialog" aria-modal="true" aria-labelledby="fg-title">
     <div class="force-card">
       <div class="force-icon" aria-hidden="true">↑</div>
@@ -1354,8 +1542,8 @@ localhost
     </div>
   </div>
 
-  <script src="/static/site-logo.js?v=20261229d344"></script>
-  <script src="/static/clock-font.js?v=20261229d344"></script>
-  <script src="/static/app.js?v=20261229d344"></script>
+  <script src="/static/site-logo.js?v=20261230d348"></script>
+  <script src="/static/clock-font.js?v=20261230d348"></script>
+  <script src="/static/app.js?v=20261230d348"></script>
 </body>
 </html>

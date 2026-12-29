@@ -32,10 +32,12 @@ router = APIRouter(prefix="/api/terminal", tags=["terminal"])
 
 AUDIT_PATH = DATA_DIR / "terminal-audit.log"
 
+# 会话：sid -> {cwd, stop, lock, last}
 _SESSIONS: dict[str, dict] = {}
 _SESSION_TTL = 6 * 3600
 _MAX_SESSIONS = 32
 
+# 常见 shell 内建/系统命令（补全用）
 BUILTIN_CMDS = [
     "help", "clear", "cls", "history", "cd", "pwd", "ls", "ll", "la", "mkdir", "rmdir",
     "cp", "mv", "rm", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep",
@@ -52,6 +54,7 @@ BUILTIN_CMDS = [
     "kb", "skill", "skills",
 ]
 
+# 常见工具参数补全（按首命令）
 FLAG_HINTS: dict[str, list[str]] = {
     "nmap": ["-Pn", "-sV", "-sC", "-sS", "-sT", "-T4", "-p", "--open", "-O", "-A",
              "-p-", "--script", "-oN", "-oX", "-v"],
@@ -78,6 +81,7 @@ FLAG_HINTS: dict[str, list[str]] = {
     "searchsploit": ["-u", "-m", "-p", "-w", "--www"],
 }
 
+# 敏感参数脱敏（审计日志）
 _SECRET_RE = re.compile(
     r"((?:password|passwd|pwd|api[_-]?key|secret|token|authorization)"
     r"(?:['\"]?\s*[:=]\s*['\"]?))([^\s'\"&;]+)",
@@ -146,6 +150,7 @@ class _MetaFilter:
             self.meta = json.loads(m.group(1))
         except Exception:
             pass
+        # 哨兵前若粘着命令输出（命令无结尾换行），补一个换行；哨兵及其后内容丢弃。
         return (before + "\n") if before else ""
 
     def feed(self, text: str) -> str:
@@ -165,9 +170,9 @@ class _MetaFilter:
 
 _ANSI_RE = re.compile(
     r"\x1b(?:"
-    r"\[[0-?]*[ -/]*[@-~]"
-    r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"
-    r"|[@-Z\\-_]"
+    r"\[[0-?]*[ -/]*[@-~]"          # CSI：颜色/光标等
+    r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC：标题等
+    r"|[@-Z\\-_]"                    # 两字节转义
     r")"
 )
 
@@ -181,9 +186,11 @@ class _AnsiFilter:
 
     def __init__(self):
         self.buf = ""
-        self.cr_hold = False
+        self.cr_hold = False  # 末尾孤立 CR 暂存，防止 \r\n 被分块切断
 
     def _norm_cr(self, text: str) -> str:
+        # PTY 的 ONLCR 会把 \n 变成 \r\n，工具若本身输出 \r\n 会出现 \r\r\n；
+        # 先把“一个或多个 CR + LF”折成一个 LF，再把孤立 CR（进度条刷新）折成 LF。
         return re.sub(r"\r+\n", "\n", text).replace("\r", "\n")
 
     def feed(self, text: str) -> str:
@@ -197,10 +204,12 @@ class _AnsiFilter:
             complete_end = 0
             for m in _ANSI_RE.finditer(self.buf):
                 complete_end = m.end()
+            # 最后一个 ESC 位于最后一个完整序列之后，说明是被截断的序列开头。
             if esc >= complete_end:
                 tail = self.buf[esc:]
                 self.buf = self.buf[:esc]
         out = _ANSI_RE.sub("", self.buf)
+        # 末尾 CR 可能是下一块 \n 的前半（\r\n 跨 chunk），暂存到下次。
         if out.endswith("\r"):
             out = out[:-1]
             self.cr_hold = True
@@ -222,6 +231,7 @@ def _wrap_command(command: str, cwd: str) -> str:
         cd_line = f"cd {shlex.quote(cwd)} 2>/dev/null || cd \"$HOME\" 2>/dev/null || true"
     else:
         cd_line = "cd \"$HOME\" 2>/dev/null || true"
+    # 末尾追加 rc + PWD(base64) 哨兵（无前导换行，过滤器处理同行粘连）。
     return (
         f"{cd_line}\n"
         f"{command.rstrip()}\n"
@@ -233,6 +243,10 @@ def _wrap_command(command: str, cwd: str) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# 虚拟内置命令：kb —— 只读检索 /data/skills 第三方技能库
+# 不进入 Kali、不执行技能自带脚本；输出复用与真实命令相同的 NDJSON 事件流。
+# ---------------------------------------------------------------------------
 
 _KB_USAGE = """\
 kb  本地安全技能库只读检索（数据卷 /data/skills；仅 Markdown，不执行技能内脚本）
@@ -275,7 +289,7 @@ def _kb_format_search(res: dict, scope: str) -> str:
         lic = it.get("license") or "未标注许可"
         lines.append(f"{i:>2}. {it.get('name', '')}")
         meta_line = f"    {it.get('category', '')} · {tag} · {lic}"
-        if res.get("query"):
+        if res.get("query"):  # 分类/列表浏览无查询词时不显示无意义的 0.0 相关度
             meta_line += f" · 相关度 {it.get('score')}"
         lines.append(meta_line)
         snip = _kb_flat(it.get("snippet") or it.get("description") or "")
@@ -312,7 +326,7 @@ async def _skill_kb_builtin(command: str) -> str | None:
                 head = (f"技能库：共 {st.get('total', 0)} 个（攻防 {st.get('offensive', 0)}），"
                         f"数据卷 /data/skills，索引 {'有' if st.get('index_csv') else '无'}。")
             return head + "\n\n" + _KB_USAGE
-        except Exception as exc:
+        except Exception as exc:  # 帮助本身不应失败
             return _KB_USAGE + f"\n[stats 读取失败：{exc}]"
 
     sub = args[0].lower()
@@ -362,6 +376,7 @@ async def _skill_kb_builtin(command: str) -> str | None:
         cats = list((st.get("categories") or {}).keys())
         matched = [c for c in cats if cat_kw.lower() in c.lower()]
         if len(matched) == 1:
+            # 按分类浏览时不叠加“仅攻防”，否则蓝队分类（取证/应急/SOC 等）会被滤空
             res = await asyncio.to_thread(skill_kb.search, q, 8, False, matched[0], 0)
             return _kb_format_search(res, f"分类 {matched[0]}")
         if len(matched) > 1:
@@ -382,6 +397,9 @@ async def _skill_kb_builtin(command: str) -> str | None:
     return _kb_format_search(res, "攻防相关")
 
 
+# ---------------------------------------------------------------------------
+# 请求模型
+# ---------------------------------------------------------------------------
 class ExecIn(BaseModel):
     sid: str = ""
     command: str
@@ -400,6 +418,9 @@ class CompleteIn(BaseModel):
     cmd: str = ""
 
 
+# ---------------------------------------------------------------------------
+# 路由
+# ---------------------------------------------------------------------------
 @router.post("/exec")
 async def exec_command(body: ExecIn):
     command = (body.command or "").strip()
@@ -422,6 +443,7 @@ async def exec_command(body: ExecIn):
     if body.cwd:
         sess["cwd"] = body.cwd
 
+    # 原子占位：无竞争时 acquire 立即完成，保证同一会话命令串行执行。
     await sess["lock"].acquire()
     stop_event = asyncio.Event()
     sess["current_stop"] = stop_event
@@ -594,6 +616,7 @@ async def complete(cwd: str = "", word: str = "", pos: int = 0, cmd: str = ""):
     first = (cmd.strip().split() or [""])[0]
     flags = FLAG_HINTS.get(first) or []
 
+    # 命令名位置：本地候选（前端也有缓存，这里兜底）。
     if pos <= 0 and "/" not in word and not word.startswith("."):
         pool = sorted(set(BUILTIN_CMDS) | set(ALL_BINS))
         cmds = [c for c in pool if c.startswith(word)]
@@ -601,12 +624,14 @@ async def complete(cwd: str = "", word: str = "", pos: int = 0, cmd: str = ""):
             {"value": c, "label": c, "type": "cmd"} for c in cmds[:60]
         ], "flags": []}
 
+    # apt install/remove：补 apt 包名。
     tokens = cmd.strip().split()
     if first in ("apt", "apt-get") and any(t in ("install", "remove", "purge") for t in tokens):
         pkgs = sorted(set(ALL_PKGS))
         items = [{"value": p, "label": p, "type": "pkg"} for p in pkgs if p.startswith(word)]
         return {"ok": True, "kind": "pkg", "items": items[:60], "flags": []}
 
+    # 参数位置：先给常用 flag，再给路径。
     flag_items = [{"value": f, "label": f, "type": "flag"} for f in flags if f.startswith(word)]
     paths = await _complete_paths(cwd, word)
     return {"ok": True, "kind": "path", "items": (flag_items + paths)[:60], "flags": flags}

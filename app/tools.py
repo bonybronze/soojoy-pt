@@ -231,7 +231,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
     if ensure:
         try:
             await _maybe_ensure_first_tool(tid, command)
-        except Exception as e:
+        except Exception as e:  # 安装检查失败不应阻断执行
             mgr.emit(tid, "tool.output", {"stream": "stderr", "chunk": f"[pt] 工具检查失败：{e}\n"})
 
     timeout = max(1, min(int(timeout or config.settings.tool_timeout), 900))
@@ -239,6 +239,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
 
     orig_command = command
     stream_note = ""
+    # 1) 末尾缓冲型 tail/head 改为实时流式过滤器（保守，不确定就不改）。
     try:
         new_cmd, changed, note = shell_stream.streamify_command(command)
         if changed and await shell_stream.ensure_filter(kali):
@@ -246,6 +247,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
             stream_note = note
     except Exception:
         pass
+    # 2) Python 在管道下默认块缓冲 stdout，爆破/枚举脚本的 print 会攒批；强制无缓冲。
     if not command.lstrip().startswith("export "):
         command = "export PYTHONUNBUFFERED=1; " + command
 
@@ -316,6 +318,9 @@ async def _run_nmap(tid: str, args: dict) -> str:
     if not ports_ok:
         return f"[参数错误] {ports_reason}"
 
+    # 容器化自检适配：浏览器默认目标 127.0.0.1:8090 是宿主映射口，在 kali 容器内
+    # 不可达；原始目标已在上面通过白名单，这里仅把“控制台自身”透明路由到 orchestrator，
+    # 不新增授权目标、不绕过白名单。
     raw_target = target
     adapt = selfnet.adapt_nmap_target(target, ports)
     if adapt.get("changed"):
@@ -329,6 +334,9 @@ async def _run_nmap(tid: str, args: dict) -> str:
     if not await kali.ensure_tool("nmap", lambda s, c: _emit_output(tid, s, c)):
         return "[错误] nmap 按需安装失败，无法执行；请在 Kali 容器内手动 apt-get install nmap 后重试。"
 
+    # -n 跳过反向 DNS（避免 PTR 解析超时）；--max-retries 1 减少被防火墙 DROP 端口的重传等待；
+    # --stats-every 让非 TTY 管道也每 10s 打印一行进度（否则 nmap 扫描期间完全静默，前端像卡死）；
+    # --host-timeout 让 nmap 在工具硬超时前自行收尾并输出已发现端口，避免被强杀后零结果。
     host_timeout = {"quick": 240, "service": 500, "full": 800}[profile]
     parts = [
         "nmap", "-Pn", "-n", "-T4", "--open", "-sV",
@@ -344,13 +352,16 @@ async def _run_nmap(tid: str, args: dict) -> str:
     parts.append(shlex.quote(target))
     command = " ".join(parts)
 
+    # 工具硬超时比 host-timeout 多约 60s，留给 nmap 收尾与输出回传。
     timeout = {"quick": 300, "service": 600, "full": 900}[profile]
     out = await _exec_shell(tid, command, timeout=timeout, ensure=False)
 
+    # 适配说明除实时事件推前端外，也拼进工具返回回灌给模型，让 AI/报告知道实际扫描地址。
     adapt_note = (adapt.get("note") or "") if adapt.get("changed") else ""
     if adapt_note:
         out = adapt_note + "\n" + out
 
+    # 未做地址适配的 loopback 目标若零端口，补容器网络诊断，避免 AI 反复空扫。
     if not adapt.get("changed"):
         try:
             diag = selfnet.empty_loopback_hint(raw_target, out)
@@ -459,7 +470,7 @@ async def _auto_register_listener(tid: str, port: int, args: dict, start_out: st
                 "id": rec["id"], "name": rec.get("name"),
                 "kind": "revshell", "status": "active",
             })
-    except Exception as e:
+    except Exception as e:  # 台账登记失败不影响监听本身
         try:
             events.manager.emit(tid, "host.register_error",
                                 {"error": f"{type(e).__name__}: {e}"})
@@ -492,6 +503,7 @@ async def _register_access(tid: str, args: dict) -> str:
     existing = access_hosts.find_by_shell_id(shell_id) if (kind == "revshell" and shell_id) else None
     try:
         if existing:
+            # 与 reverse_shell listen 自动登记的监听条目合并，避免同一反弹会话产生两条台账。
             rec = access_hosts.update_host(existing["id"], dict(args), actor="ai")
             if rec and rec.get("status") != "active":
                 rec = access_hosts.set_status(rec["id"], "active", actor="ai")
@@ -583,7 +595,7 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
         if name in ("search_skill_kb", "read_skill_kb"):
             return await skill_kb.dispatch(tid, name, args)
         return f"[错误] 未知工具：{name}"
-    except Exception as e:
+    except Exception as e:  # 工具异常不能炸掉整个 agent 循环
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
 
@@ -603,6 +615,7 @@ async def run_direct(tid: str, command: str):
 
     try:
         await _exec_shell(tid, command, ensure=True)
+        # 用户在命令执行期间停止：run_stream 已 kill 进程，这里如实标记 stopped，避免被 done 覆盖。
         if mgr.is_stopped(tid):
             mgr.emit(tid, "task.stopped", {"reason": "用户停止"})
             mgr.update_meta(tid, status="stopped")

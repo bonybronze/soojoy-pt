@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import httpx
 import json
 import re
 import time
@@ -13,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agent, auth_store, config, events, feedback, followup, guard, hosts_api, install_report, notify, qa, scan, skill_kb, skills_lib, terminal, updater
+from . import agent, auth_store, config, events, feedback, followup, guard, hosts_api, install_report, notify, proxy_manager, qa, scan, skill_kb, skills_lib, terminal, updater, vpn_manager
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -21,21 +22,44 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
+# 启动即加载运行时设置（无文件时用环境变量引导，不强制落盘）。
 runtime.load()
 
 app = FastAPI(title="soojoy-pt", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(terminal.router)
 app.include_router(hosts_api.router)
+app.include_router(proxy_manager.router)
+app.include_router(vpn_manager.router)
 
+
+@app.on_event("startup")
+async def _start_proxy_manager():
+    # d348：代理定时健康检查 / 免费源自动刷新 / 故障切换后台循环。
+    try:
+        proxy_manager.start_background()
+    except Exception as _e:  # noqa: BLE001
+        print("[proxy] 后台任务启动失败：", _e, flush=True)
+    # d348：VPN 若客户开启了开机自动连接，延迟后台尝试（失败不阻断控制台）。
+    try:
+        asyncio.create_task(vpn_manager.auto_connect_if_enabled())
+    except Exception as _e:  # noqa: BLE001
+        print("[vpn] 自动连接任务启动失败：", _e, flush=True)
+
+# d334：AI 登记通道改为自动激活；启动时把历史 pending 台账幂等升级为 active（失败不阻断启动）。
 try:
     _auto_n = hosts_api.ah.migrate_auto_activate()
     if _auto_n:
         print(f"[hosts] 已自动激活 {_auto_n} 条历史待确认通道", flush=True)
-except Exception as _e:
+except Exception as _e:  # noqa: BLE001
     print("[hosts] 存量通道自动激活迁移失败：", _e, flush=True)
 
 
+# ---------------------------------------------------------------------------
+# 登录会话鉴权（d326）：/api/* 除健康检查与认证引导接口外，必须携带有效会话。
+# 纯 ASGI 中间件，只在未授权时直接返回，不包装下游响应，避免影响 SSE 与
+# 终端 NDJSON 流式输出。静态资源与首页放行（登录页本身需要加载）。
+# ---------------------------------------------------------------------------
 _PUBLIC_API = {
     "/api/health",
     "/api/auth/status",
@@ -94,6 +118,8 @@ class AuthSessionMiddleware:
                 await send({"type": "http.response.body", "body": body})
                 return
 
+        # 强制更新门禁（d332）：认证通过后，若远端策略要求强制更新，除更新/认证/健康
+        # 接口外的所有 /api/* 一律 426。策略拉取失败时 updater 内部 fail-open，不会锁死。
         path = scope.get("path", "")
         if (
             scope["type"] == "http"
@@ -135,12 +161,15 @@ class AuthSessionMiddleware:
         await self.inner(scope, receive, send)
 
 
+# 强制更新期间仍须可用的接口：更新本身（检查/进度/执行/回滚/策略）、认证、健康检查。
 _FORCE_GATE_EXACT = {"/api/health"}
 _FORCE_GATE_PREFIXES = ("/api/update/", "/api/auth/")
 
 app.add_middleware(AuthSessionMiddleware)
 
+# 后台定时拉取远端强制策略（首次延迟 15s；任何异常都 fail-open）。
 updater.start_policy_loop()
+# d336：客户安装统计心跳（首次延迟 20s，之后每小时；失败静默，不影响控制台）。
 install_report.start_report_loop()
 
 _BG_TASKS: set[asyncio.Task] = set()
@@ -154,16 +183,22 @@ def _spawn(coro):
     return task
 
 
+# ---------------------------------------------------------------------------
+# 模型
+# ---------------------------------------------------------------------------
 class ChatIn(BaseModel):
     prompt: str = ""
     target: str = ""
     mode: str = "agent"
+    # AI 技能挖洞：勾选的技能 id、专项预设（brute-01..12 / sqli / sqli-round2）、档位、轮次覆盖。
     skills: list[str] = []
     preset: str = ""
     tier: str = "standard"
     turns: int | None = None
+    # 反弹 shell 回调地址/端口（可选，留空由 agent 自动探测）。
     lhost: str = ""
     lport: int | None = None
+    # 二次渗透：上一轮报告/事件转录组装的上下文（可选）；report_id 仅用于关联审计。
     context: str = ""
     report_id: str = ""
 
@@ -174,7 +209,7 @@ class ScanIn(BaseModel):
     web_checks: bool = True
     vuln_scripts: bool = False
     ai_summary: bool = True
-    acknowledge: bool = False
+    acknowledge: bool = False  # 已废弃：白名单即授权，保留仅为兼容旧客户端
 
 
 class SettingsIn(BaseModel):
@@ -213,15 +248,15 @@ class OnboardFinishIn(BaseModel):
 class AllowlistIn(BaseModel):
     items: list[str] | None = None
     item: str | None = None
-    action: str | None = None
+    action: str | None = None  # add / remove
 
 
 class AllowExpandIn(BaseModel):
     target: str | None = None
     targets: list[str] | str | None = None
-    subdomains: bool = True
-    c_segment: bool = True
-    dry_run: bool = False
+    subdomains: bool = True   # 自动加入全部子域（.根域 通配），对齐子域枚举做法
+    c_segment: bool = True    # 自动加入解析 IP 的 /24 C 段（旁站），对齐 --expand-c 展开做法
+    dry_run: bool = False     # 仅预览展开结果（added/skipped/warnings），不写入白名单
 
 
 class InstallIn(BaseModel):
@@ -262,6 +297,9 @@ class FeedbackIn(BaseModel):
     contact: str = ""
 
 
+# ---------------------------------------------------------------------------
+# 基础
+# ---------------------------------------------------------------------------
 @app.get("/api/health")
 async def health():
     return {
@@ -284,6 +322,7 @@ async def get_config():
         "version": updater.current_version(),
         "providers": PROVIDER_PRESETS,
         "settings": pub,
+        # 兼容字段
         "llm_base": active.get("base_url"),
         "llm_model": active.get("model"),
         "allowed_targets": pub["allowlist"],
@@ -291,6 +330,9 @@ async def get_config():
     }
 
 
+# ---------------------------------------------------------------------------
+# AI 对话 / 一键扫描
+# ---------------------------------------------------------------------------
 @app.post("/api/chat")
 async def chat(body: ChatIn):
     target = (body.target or "").strip()
@@ -299,6 +341,7 @@ async def chat(body: ChatIn):
             {"ok": False, "error": "请输入授权目标（URL / 域名 / IP / CIDR）"}, status_code=400
         )
 
+    # 白名单前置硬校验：未授权目标不建任务、不启动 agent。
     probe = target if "://" in target else "http://" + target
     ok, reason = guard.is_target_allowed(probe)
     if not ok:
@@ -331,6 +374,10 @@ async def get_skills():
     return skills_lib.public_catalog()
 
 
+# ---------------------------------------------------------------------------
+# 外部安全技能知识库（/data/skills 只读检索；数据卷不进 OTA/客户镜像）
+# 与上面随 OTA 分发的内置技能库（skills_lib）相互独立。
+# ---------------------------------------------------------------------------
 @app.get("/api/skill-kb/stats")
 async def skill_kb_stats():
     """外部技能知识库概况（数量/分类/是否已导入）。"""
@@ -371,6 +418,7 @@ async def skill_kb_ask(body: SkillAskIn):
 class SkillUploadIn(BaseModel):
     filename: str = ""
     content_b64: str = ""
+    # 多文件：[{"filename": ..., "content_b64": ...}]（可一次选多个 .md 或多个 zip）
     files: list[dict] | None = None
 
 
@@ -437,10 +485,12 @@ async def quick_scan(body: ScanIn):
     url = (body.url or "").strip()
     if not url:
         return JSONResponse({"ok": False, "error": "请输入目标 URL 或域名"}, status_code=400)
+    # 白名单即授权：目标一旦在白名单内，即视为已同意全部操作，不再要求勾选或二次确认。
     host = guard.extract_host(url if "://" in url else "http://" + url)
     if not host:
         return JSONResponse({"ok": False, "error": "无法解析目标主机"}, status_code=400)
 
+    # 白名单前置校验（错误直接 403，不建任务）。
     ok, reason = guard.is_target_allowed(url if "://" in url else "http://" + url)
     if not ok:
         return JSONResponse({"ok": False, "error": reason, "blocked": True}, status_code=403)
@@ -453,6 +503,9 @@ async def quick_scan(body: ScanIn):
     return {"ok": True, "task_id": tid}
 
 
+# ---------------------------------------------------------------------------
+# 任务 / SSE
+# ---------------------------------------------------------------------------
 @app.get("/api/tasks")
 async def list_tasks(limit: int = 50):
     tasks = events.manager.list_meta()[:limit]
@@ -487,6 +540,7 @@ async def task_events(tid: str, after: int = 0):
         q = mgr.subscribe(tid)
         last_seq = after
         try:
+            # 先回放历史（断线/切换任务时不丢事件）。
             for ev in mgr.history(tid):
                 if ev["seq"] > after:
                     last_seq = ev["seq"]
@@ -498,6 +552,7 @@ async def task_events(tid: str, after: int = 0):
             if meta.get("status") in ("done", "error", "stopped", "blocked"):
                 yield "event: end\ndata: {}\n\n"
                 return
+            # 再订阅实时事件，15s 心跳。
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), timeout=15)
@@ -530,9 +585,13 @@ async def stop_task(tid: str):
     t = events.manager.get(tid)
     if not t:
         return JSONResponse({"ok": False, "error": "任务不存在"}, status_code=404)
+    # 先发停止信号，让正在运行的 agent/kali 协程在检查点收尾并补报告；
+    # 同时立即把状态落盘为 stopped，避免协程卡在长调用、或重启后成为孤儿时前端停不掉。
     events.manager.request_stop(tid)
     changed = events.manager.mark_stopped(tid)
     if changed:
+        # 立即推送终态事件：模型请求可能仍在飞行（流式首字等待/长上下文），
+        # 不能等 agent 在下一个检查点收尾，否则前端活动行与中断按钮会一直卡住。
         events.manager.emit_stopped_once(
             tid, "用户中断（界面已停止等待；后台请求结束后自动清理，可在任务详情补报告）"
         )
@@ -586,6 +645,9 @@ async def notify_task(tid: str, body: dict | None = None):
     return {"ok": True, "results": results}
 
 
+# ---------------------------------------------------------------------------
+# 工具库
+# ---------------------------------------------------------------------------
 @app.get("/api/tools")
 async def tools_catalog():
     try:
@@ -620,6 +682,129 @@ async def tools_install_status():
         return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
 
 
+# ---------------------------------------------------------------------------
+# MD5 在线反查代理：复用 www.soojoy.net/tools/md5/ 的公开接口。
+# 该站点不下发 CORS 头，浏览器跨域直连会被拦，统一由控制台服务端转发，
+# 并复用登录会话中间件、超时与错误规范化。
+#   GET  /api/tools/md5?hash=              字典/Gromweb/缓存查询（api.php）
+#   POST /api/tools/md5/notify            未命中留邮箱，触发后台爆破（notify.php，302 带 job）
+#   GET  /api/tools/md5/status?job=&hash= 后台爆破队列状态（rainbow-bridge.php）
+# ---------------------------------------------------------------------------
+_MD5_BASE = "https://www.soojoy.net/tools/md5"
+_MD5_API = _MD5_BASE + "/api.php"
+_MD5_NOTIFY = _MD5_BASE + "/notify.php"
+_MD5_STATUS = _MD5_BASE + "/rainbow-bridge.php"
+_MD5_RE = re.compile(r"^[a-fA-F0-9]{16}$|^[a-fA-F0-9]{32}$")
+_MD5_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}$")
+_MD5_JOB_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_MD5_UA = "Mozilla/5.0 (compatible; soojoy-pt/1.0)"
+
+
+def _md5_bad(msg: str, code: int = 400):
+    return JSONResponse(status_code=code, content={"ok": False, "error": msg})
+
+
+@app.get("/api/tools/md5")
+async def tools_md5(hash: str = ""):
+    h = (hash or "").strip().lower()
+    if not _MD5_RE.match(h):
+        return _md5_bad("请输入 16 位或 32 位十六进制 MD5")
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as cli:
+            resp = await cli.get(
+                _MD5_API,
+                params={"hash": h},
+                headers={"User-Agent": _MD5_UA, "Accept": "application/json"},
+            )
+        if resp.status_code != 200:
+            return _md5_bad(f"在线查询服务返回 HTTP {resp.status_code}", 502)
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise ValueError("上游返回格式异常")
+        data.setdefault("hash", h)
+        return data
+    except Exception as e:  # noqa: BLE001 - 对外统一 502，细节进错误文案
+        return _md5_bad("在线 MD5 查询失败：" + str(e)[:120], 502)
+
+
+@app.post("/api/tools/md5/notify")
+async def tools_md5_notify(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    h = str(body.get("hash") or "").strip().lower()
+    email = str(body.get("email") or "").strip()
+    if not _MD5_RE.match(h):
+        return _md5_bad("请输入 16 位或 32 位十六进制 MD5")
+    if not _MD5_EMAIL_RE.match(email) or len(email) > 254:
+        return _md5_bad("邮箱格式不正确，请输入可接收邮件的邮箱地址")
+    try:
+        # notify.php 成功时 302 跳到 ?hash=...&queued=1&job=<id>；不能跟随重定向，
+        # 否则只能拿到结果页 HTML、丢失 job。
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as cli:
+            resp = await cli.post(
+                _MD5_NOTIFY,
+                data={"hash": h, "email": email},
+                headers={
+                    "User-Agent": _MD5_UA,
+                    "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Referer": _MD5_BASE + "/?hash=" + h,
+                },
+            )
+        loc = resp.headers.get("location", "")
+        job = ""
+        if loc:
+            try:
+                from urllib.parse import parse_qs as _parse_qs
+                job = (_parse_qs(urlparse(loc).query).get("job") or [""])[0]
+            except Exception:
+                job = ""
+        if resp.status_code in (301, 302, 303, 307, 308) and job:
+            return {"ok": True, "job": job, "queued": True, "hash": h}
+        snippet = ""
+        try:
+            m = re.search(r"(?:错误|失败|无效|不正确|频繁|已提交)[^<\n]{0,80}", resp.text or "")
+            if m:
+                snippet = m.group(0).strip()
+        except Exception:
+            pass
+        return _md5_bad(snippet or f"提交后台爆破失败（HTTP {resp.status_code}）", 502)
+    except Exception as e:  # noqa: BLE001
+        return _md5_bad("提交邮箱失败：" + str(e)[:120], 502)
+
+
+@app.get("/api/tools/md5/status")
+async def tools_md5_status(job: str = "", hash: str = ""):
+    job = (job or "").strip()
+    h = (hash or "").strip().lower()
+    if not _MD5_JOB_RE.match(job):
+        return _md5_bad("任务编号无效")
+    if not _MD5_RE.match(h):
+        return _md5_bad("哈希格式不正确")
+    try:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=True) as cli:
+            resp = await cli.get(
+                _MD5_STATUS,
+                params={"action": "status", "id": job, "hash": h},
+                headers={"User-Agent": _MD5_UA, "Accept": "application/json"},
+            )
+        if resp.status_code != 200:
+            return _md5_bad(f"队列状态查询失败（HTTP {resp.status_code}）", 502)
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise ValueError("上游返回格式异常")
+        return data
+    except Exception as e:  # noqa: BLE001
+        return _md5_bad("队列状态查询失败：" + str(e)[:120], 502)
+
+
+# ---------------------------------------------------------------------------
+# 设置 / 多 AI / 白名单
+# ---------------------------------------------------------------------------
 def _normalize_provider_body(body: SettingsIn | SetupIn | dict) -> dict | None:
     if isinstance(body, dict):
         pid = body.get("provider_id") or body.get("active_provider")
@@ -664,7 +849,7 @@ def _trigger_install_report_soon() -> None:
                 t.exception()
 
         task.add_done_callback(_consume)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 统计上报永远不能影响主流程
         pass
 
 
@@ -673,6 +858,7 @@ async def update_settings(body: SettingsIn):
     data = body.model_dump(exclude_none=True)
     old_ui_mode = runtime.public().get("ui_mode") or "expert"
 
+    # 扁平的单个厂商字段 -> runtime.update 认识的 providers 字典。
     pid = body.provider_id or body.active_provider
     if body.base_url is not None or body.api_key or body.model is not None:
         pid = pid or runtime.public().get("active_provider") or "custom"
@@ -680,6 +866,7 @@ async def update_settings(body: SettingsIn):
             "base_url": (body.base_url or "").strip().rstrip("/"),
             "model": (body.model or "").strip(),
         }
+        # 空 key 不上送，runtime 会保留原密钥；掩码 key 也由 runtime 忽略。
         if body.api_key and "****" not in body.api_key:
             prov["api_key"] = body.api_key.strip()
         data["providers"] = {pid: prov}
@@ -693,6 +880,7 @@ async def update_settings(body: SettingsIn):
     if body.allowlist is not None:
         data["allowlist"] = body.allowlist
     saved = runtime.update(data)
+    # 无障碍/专业模式真正变化时立即补一次心跳，网站统计无需等下一个整点周期。
     if body.ui_mode is not None and saved.get("ui_mode") != old_ui_mode:
         _trigger_install_report_soon()
     return {"ok": True, "settings": saved}
@@ -718,6 +906,7 @@ async def test_connection(body: TestIn):
     else:
         saved = runtime.active_provider()
         merged = {**saved, **{k: v for k, v in provider.items() if v not in (None, "")}}
+        # 掩码或空 key 时回退到已保存的真实 key。
         if not merged.get("api_key") or "****" in merged.get("api_key", ""):
             merged["api_key"] = saved.get("api_key", "")
         provider = merged
@@ -741,6 +930,7 @@ async def finish_onboarding(body: OnboardFinishIn):
         "ui_mode": mode,
         "client_name": (body.client_name or "").strip()[:120],
     })
+    # 向导完成（含首次选择无障碍模式）立即上报，不必等启动后的首个心跳周期。
     _trigger_install_report_soon()
     mail = (saved.get("notify", {}) or {}).get("mail", {}) or {}
     warnings = []
@@ -805,12 +995,13 @@ async def expand_allowlist(body: AllowExpandIn):
             subdomains=body.subdomains,
             c_segment=body.c_segment,
         )
-    except Exception as e:
+    except Exception as e:  # DNS/解析等意外不应让前端拿到 500 白屏
         return JSONResponse(
             {"ok": False, "error": f"智能扩展失败：{type(e).__name__}: {e}"},
             status_code=500,
         )
 
+    # 全部输入都命中内置保护域名时，不写入并按 403 返回中文原因。
     if result["blocked"] and not result["added"]:
         reason = "；".join(b["reason"] for b in result["blocked"])
         return JSONResponse(
@@ -818,6 +1009,7 @@ async def expand_allowlist(body: AllowExpandIn):
             status_code=403,
         )
 
+    # 安装向导“先预览后确认”：dry_run 只回传展开结果，不写库。
     if body.dry_run:
         result["ok"] = True
         result["dry_run"] = True
@@ -834,6 +1026,9 @@ async def expand_allowlist(body: AllowExpandIn):
     return result
 
 
+# ---------------------------------------------------------------------------
+# 锁屏 / 登录密码（d23）
+# ---------------------------------------------------------------------------
 def _same_origin(request: Request) -> bool:
     """浏览器跨站 POST（CSRF）拦截：带 Origin 时必须与 Host 同源；本机脚本无 Origin 放行。"""
     origin = request.headers.get("origin")
@@ -875,6 +1070,9 @@ def _login_clear(ip: str) -> None:
 def _set_session_cookie(resp: JSONResponse, token: str, request: Request) -> None:
     proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
     secure = request.url.scheme == "https" or proto == "https"
+    # d343：不设 max_age/expires，下发为浏览器会话 Cookie——刷新（F5/Ctrl+R）与同浏览器
+    # 新开标签保持登录，完全退出浏览器后自动清除、重开需重新登录；服务端仍有
+    # SESSION_TTL（12h 滑动空闲）作为会话过期兜底。
     resp.set_cookie(
         auth_store.COOKIE_NAME,
         token,
@@ -899,6 +1097,9 @@ async def auth_status(request: Request):
         "configured": auth_store.is_configured(),
         "authenticated": authenticated,
     })
+    # d343 平滑迁移：旧版登录下发的是带 Max-Age 的 12h 持久 Cookie。已认证时用同一会话
+    # 重写为会话 Cookie（token 与服务端会话不变），让“完全退出浏览器后需登录”对存量
+    # 登录在下次刷新时立即生效，无需用户主动退出重登。
     if authenticated and token:
         _set_session_cookie(resp, token, request)
     return resp
@@ -942,6 +1143,7 @@ async def auth_setup(body: AuthSetupIn, request: Request):
     ok, msg = auth_store.setup(body.password)
     if not ok:
         return JSONResponse({"ok": False, "error": msg}, status_code=400)
+    # 首次设置成功即登录（setup 内部已清空旧会话）。
     token = auth_store.create_session(
         ip=_client_ip(request), ua=request.headers.get("user-agent", "")
     )
@@ -957,6 +1159,7 @@ async def auth_login(body: AuthLoginIn, request: Request):
 
 @app.post("/api/auth/verify")
 async def auth_verify(body: AuthVerifyIn, request: Request):
+    # 兼容旧前端时钟解锁：校验通过同样下发会话 Cookie。
     return await _login_with_password(request, body.password, legacy=True)
 
 
@@ -982,6 +1185,7 @@ async def auth_change(body: AuthChangeIn, request: Request):
     ok, msg = auth_store.change(body.old_password, body.new_password)
     if not ok:
         return JSONResponse({"ok": False, "error": msg}, status_code=400)
+    # 改密后轮换会话：旧 Cookie 失效，其他标签页需重新登录。
     old = request.cookies.get(auth_store.COOKIE_NAME)
     if old:
         auth_store.destroy_session(old)
@@ -993,6 +1197,9 @@ async def auth_change(body: AuthChangeIn, request: Request):
     return resp
 
 
+# ---------------------------------------------------------------------------
+# 客户通知（d28）：邮件 SMTP + 客户自建 SIP 电话
+# ---------------------------------------------------------------------------
 @app.get("/api/notify/config")
 async def get_notify_config():
     return {
@@ -1033,6 +1240,9 @@ async def test_notify_call(body: dict | None = None):
     return {"ok": bool(result.get("ok")), **result}
 
 
+# ---------------------------------------------------------------------------
+# 在线更新（d30）：站点更新包检查 / 执行 / 状态 / 备份回滚
+# ---------------------------------------------------------------------------
 @app.get("/api/update/policy")
 async def update_policy():
     """远端强制更新策略（d332）。缓存 10 分钟内直接返回，否则在线刷新；任何失败均 fail-open。"""
@@ -1076,6 +1286,7 @@ async def update_rollback(body: UpdateRollbackIn, request: Request):
     return JSONResponse({"ok": ok, "error": msg}, status_code=200 if ok else 409)
 
 
+# 用户意见反馈（d31）：转发到站点反馈接口，控制台不落地反馈内容
 @app.post("/api/feedback")
 async def submit_feedback(body: FeedbackIn, request: Request):
     if not _same_origin(request):
@@ -1093,6 +1304,9 @@ async def submit_feedback(body: FeedbackIn, request: Request):
     return JSONResponse(result, status_code=code)
 
 
+# ---------------------------------------------------------------------------
+# 报告
+# ---------------------------------------------------------------------------
 def _safe_report_path(tid: str, fmt: str) -> Path | None:
     if not _TID_RE.match(tid) or fmt not in ("md", "html"):
         return None
@@ -1113,6 +1327,7 @@ async def list_reports():
         meta = entry.get("meta") or {}
         host = meta.get("target") or meta.get("host") or ""
         if not host:
+            # 内存无任务（如运行记录已清理）时，回退读取持久化 meta.json。
             mf = events.manager.runs_dir / tid / "meta.json"
             if mf.exists():
                 try:
@@ -1141,8 +1356,11 @@ async def download_report(tid: str, fmt: str = "md", inline: bool = False):
     return FileResponse(path, media_type=media, filename=f"SOOJOY.AI-{tid}.{fmt}")
 
 
+# ---------------------------------------------------------------------------
+# 前端
+# ---------------------------------------------------------------------------
 class FollowupIn(BaseModel):
-    mode: str = "auto"
+    mode: str = "auto"                 # auto=直接建任务开跑；manual=仅生成可编辑指令草稿
     tier: str = "deep"
     focus: str = ""
     include_transcript: bool = True
@@ -1184,6 +1402,7 @@ async def report_followup(tid: str, body: FollowupIn):
         include_transcript=body.include_transcript,
         include_hosts=body.include_hosts,
     )
+    # 已停止/失败的任务可能没有报告：只要事件转录还在，就允许基于执行记录续测。
     if not has_report_file and ctx.get("transcript_chars", 0) <= 0:
         return JSONResponse(
             {"ok": False, "error": "该任务没有可续用的报告或执行记录（事件可能已被清理）"},
@@ -1240,7 +1459,12 @@ async def report_followup(tid: str, body: FollowupIn):
 
 @app.get("/")
 async def index():
-    return FileResponse(str(STATIC_DIR / "index.html"))
+    # 入口 HTML 不缓存：版本号 query 只负责带哈希的静态资源，HTML 本身必须每次校验，
+    # 否则手机/浏览器会一直用旧 index.html 引用旧 app.js，表现为“更新了但手机版没更新”。
+    return FileResponse(
+        str(STATIC_DIR / "index.html"),
+        headers={"Cache-Control": "no-cache, must-revalidate"},
+    )
 
 
 @app.get("/favicon.png")

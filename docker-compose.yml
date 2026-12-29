@@ -25,6 +25,9 @@ services:
     cap_add:
       - NET_RAW
       - NET_ADMIN
+    # VPN 隧道（WireGuard / OpenVPN）需要 TUN 字符设备；飞牛 fnOS 宿主需存在 /dev/net/tun。
+    devices:
+      - /dev/net/tun
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/22'"]
       interval: 5s

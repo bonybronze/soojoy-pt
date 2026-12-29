@@ -25,6 +25,7 @@ from pathlib import Path
 from . import config
 
 CHUNK = 1024 * 1024
+# v2.0.0 官方快照的报告数；仅作告警阈值，真正的硬门槛是 quick_check + 最小行数。
 EXPECT_REPORTS = 15244
 MIN_REPORTS = 10000
 
@@ -133,7 +134,7 @@ def install(url: str, db_final: Path, force: bool) -> int:
             info = verify_db(db_final)
             _log(f"已存在且校验通过：{db_final}（reports={info['reports']}）。如需重下请加 --force。")
             return 0
-        except Exception as e:
+        except Exception as e:  # 旧库损坏则继续重装
             _log(f"现有库校验未通过，将重新下载：{e}")
 
     _log(f"开始下载：{url}")

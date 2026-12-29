@@ -19,6 +19,7 @@ from typing import Any
 
 from . import config
 
+# 厂商预设：全部走 OpenAI 兼容的 /chat/completions 协议。
 PROVIDER_PRESETS: list[dict[str, Any]] = [
     {
         "id": "deepseek",
@@ -79,47 +80,51 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
 ]
 
 DEFAULT_SCAN = {
-    "depth": "standard",
-    "web_checks": True,
-    "vuln_scripts": False,
-    "ai_summary": True,
+    "depth": "standard",       # quick | standard | deep
+    "web_checks": True,        # 响应头 / 首页指纹 / whatweb
+    "vuln_scripts": False,     # nmap --script vuln（较慢、探测更主动，默认关）
+    "ai_summary": True,        # 用大模型生成中文结论；关闭则用规则摘要
 }
 
-DEFAULT_KALI = {"mode": "light"}
+DEFAULT_KALI = {"mode": "light"}  # light=按需安装；full 由“一键全量”动作触发，不改变镜像
 
+# d28 客户通知：报告生成后自动发邮件 / 打电话。
+# 邮件走站点默认 SMTP（密钥可由环境变量 SITE_SMTP_* 覆盖）；
+# 电话由客户自建 SIP 服务器承载，语音合成走站点默认豆包 TTS（SITE_TTS_*）。
 DEFAULT_NOTIFY = {
     "auto_on_report": True,
     "mail": {
         "enabled": False,
-        "to": "",
+        "to": "",                 # 客户收件邮箱（全局默认）
         "cc": "",
         "from_name": "SOOJOY.AI 渗透测试报告",
         "subject_prefix": "【SOOJOY.AI 渗透测试报告】",
         "smtp_host": "smtp.qq.com",
         "smtp_port": 587,
         "smtp_user": "admin@soojoy.net",
-        "smtp_pass": "",
+        "smtp_pass": "",          # 留空则读 SITE_SMTP_PASS
         "smtp_from": "admin@soojoy.net",
         "attach_html": True,
         "attach_md": True,
-        "site_log_enabled": True,
+        # d329 发送记录同步到网站 /sa 后台（admin/pt-mail-log.php）
+        "site_log_enabled": True,       # 总开关；未配令牌时实际不推送
         "site_log_url": "https://www.soojoy.net/admin/pt-mail-log.php",
-        "site_log_token": "",
-        "site_log_content": True,
+        "site_log_token": "",           # 留空读环境变量 SITE_MAILLOG_TOKEN
+        "site_log_content": True,       # 是否同时保存正文与报告 MD/HTML
     },
     "call": {
         "enabled": False,
-        "sip_host": "",
+        "sip_host": "",           # 客户自建 SIP 服务器地址
         "sip_port": 5060,
-        "transport": "udp",
-        "sip_user": "",
+        "transport": "udp",        # udp / tcp / tls
+        "sip_user": "",           # 分机 / 鉴权账号
         "sip_pass": "",
-        "caller_id": "",
-        "called_number": "",
+        "caller_id": "",          # 可选外显号（多数 PBX 由分机决定）
+        "called_number": "",       # 客户被叫号码 / 分机
         "register": True,
         "tts_voice": "S_H5x8IrWj2",
         "tts_cluster": "volcano_icl",
-        "speak_text": "",
+        "speak_text": "",         # 可选自定义话术，留空自动生成结论
         "call_timeout": 75,
     },
 }
@@ -133,6 +138,7 @@ def _data_dir() -> Path:
         test.write_text("ok", encoding="utf-8")
         test.unlink(missing_ok=True)
     except Exception:
+        # Windows 本地裸跑时 /data 不可写，回退到项目内 .data
         d = Path(__file__).resolve().parent.parent / ".data"
         d.mkdir(parents=True, exist_ok=True)
     return d
@@ -157,6 +163,7 @@ def _mask_key(key: str) -> str:
 
 
 def _default_config() -> dict[str, Any]:
+    # 用环境变量做首次引导（开发机 .env 已含 DeepSeek key）。
     providers: dict[str, dict[str, Any]] = {}
     for p in PROVIDER_PRESETS:
         providers[p["id"]] = {
@@ -181,6 +188,7 @@ def _default_config() -> dict[str, Any]:
         "scan": dict(DEFAULT_SCAN),
         "kali": dict(DEFAULT_KALI),
         "notify": json.loads(json.dumps(DEFAULT_NOTIFY)),
+        # d334 首次安装向导：是否已完成、默认 UI 模式（expert 高手 / novice 低手 AI 助手）、客户报告抬头。
         "onboarded": False,
         "ui_mode": "expert",
         "client_name": "",
@@ -201,6 +209,7 @@ class RuntimeSettings:
                 try:
                     self._cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 except Exception:
+                    # 配置损坏不致命：备份后重建，避免锁死启动。
                     try:
                         CONFIG_PATH.rename(CONFIG_PATH.with_suffix(".corrupt.json"))
                     except Exception:
@@ -208,6 +217,7 @@ class RuntimeSettings:
                     self._cfg = _default_config()
             else:
                 self._cfg = _default_config()
+            # 补齐新增字段，保证旧配置向前兼容。
             base = _default_config()
             for k, v in base.items():
                 self._cfg.setdefault(k, v)
@@ -217,14 +227,17 @@ class RuntimeSettings:
             for k, v in DEFAULT_SCAN.items():
                 self._cfg["scan"].setdefault(k, v)
             self._cfg.setdefault("kali", dict(DEFAULT_KALI))
+            # d28 通知配置：逐段补齐新字段，旧 config.json 向前兼容。
             notify = self._cfg.setdefault("notify", json.loads(json.dumps(DEFAULT_NOTIFY)))
             for sec, base in (("mail", DEFAULT_NOTIFY["mail"]), ("call", DEFAULT_NOTIFY["call"])):
                 cur = notify.setdefault(sec, {})
                 for k, v in base.items():
                     cur.setdefault(k, v)
             notify.setdefault("auto_on_report", DEFAULT_NOTIFY["auto_on_report"])
+            # d334：旧内置发件人名称升级为 SOOJOY.AI 品牌名（用户自定义过的不覆盖）。
             if notify.get("mail", {}).get("from_name") == "soojoy 安全报告":
                 notify["mail"]["from_name"] = "SOOJOY.AI 渗透测试报告"
+            # d334：旧内置邮件主题前缀同步升级（用户自定义过的不覆盖）。
             if notify.get("mail", {}).get("subject_prefix") == "【soojoy-pt 客户报告】":
                 notify["mail"]["subject_prefix"] = "【SOOJOY.AI 渗透测试报告】"
             self._save_locked()
@@ -248,6 +261,7 @@ class RuntimeSettings:
         with self._lock:
             return json.loads(json.dumps(self._cfg))
 
+    # ---------- 对外视图 ----------
     def public(self) -> dict[str, Any]:
         """返回给前端的配置：密钥脱敏，不含明文。"""
         cfg = self.get()
@@ -263,6 +277,7 @@ class RuntimeSettings:
         active = cfg.get("active_provider") or ""
         active_p = cfg["providers"].get(active, {})
 
+        # d28 通知配置：密码类字段脱敏，另给“是否已由环境变量提供”的布尔位。
         notify = json.loads(json.dumps(cfg.get("notify") or DEFAULT_NOTIFY))
         nm = notify.setdefault("mail", {})
         nc = notify.setdefault("call", {})
@@ -298,6 +313,7 @@ class RuntimeSettings:
             pid = cfg.get("active_provider") or ""
             p = cfg["providers"].get(pid)
             if not p:
+                # 兜底：取第一个已填 key 的厂商
                 for k, v in cfg["providers"].items():
                     if v.get("api_key"):
                         pid, p = k, v
@@ -316,6 +332,7 @@ class RuntimeSettings:
         with self._lock:
             return dict(self._cfg.get("scan", DEFAULT_SCAN))
 
+    # ---------- 更新 ----------
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             if "active_provider" in patch:
@@ -351,6 +368,7 @@ class RuntimeSettings:
                         continue
                     base = cur_n.setdefault(sec, {})
                     for k, v in inc.items():
+                        # 密钥：空串或掩码表示不修改；只有新明文才覆盖。
                         if k in ("smtp_pass", "sip_pass", "site_log_token"):
                             if isinstance(v, str) and v.strip() and "****" not in v:
                                 base[k] = v.strip()
@@ -380,6 +398,7 @@ class RuntimeSettings:
                         cur["base_url"] = str(incoming["base_url"] or "").strip().rstrip("/")
                     if "model" in incoming:
                         cur["model"] = str(incoming["model"] or "").strip()
+                    # 密钥：前端回传掩码或空串时保留原密钥；只有传了非掩码新值才覆盖。
                     new_key = incoming.get("api_key")
                     if isinstance(new_key, str) and new_key.strip() and "****" not in new_key:
                         cur["api_key"] = new_key.strip()

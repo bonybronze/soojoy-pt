@@ -46,7 +46,7 @@ def submit_feedback(
 
     try:
         content_b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
-    except Exception:
+    except Exception:  # pragma: no cover - 理论上不会发生
         return {"ok": False, "error": "内容编码失败，请重试"}
 
     payload = {
@@ -84,7 +84,7 @@ def submit_feedback(
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning("feedback upstream unreachable: %s", e)
         return {"ok": False, "http_status": 502, "error": "反馈服务暂时连不上，请稍后再试"}
-    except Exception as e:
+    except Exception as e:  # pragma: no cover - 兜底，不向前端泄露细节
         logger.warning("feedback submit error: %s", e)
         return {"ok": False, "http_status": 502, "error": "提交失败，请稍后再试"}
 
@@ -98,6 +98,7 @@ def submit_feedback(
     if status == 200 and upstream.get("ok") is True:
         return {"ok": True, "http_status": 200, "id": str(upstream.get("id") or "")}
 
+    # 仅透传上游的中文业务提示（长度受限），不暴露原始报文/路径
     msg = upstream.get("error")
     if not isinstance(msg, str) or not msg:
         msg = "提交失败，请稍后再试" if status >= 500 else "提交内容未通过校验，请检查后重试"

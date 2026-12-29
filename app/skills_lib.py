@@ -19,10 +19,10 @@ from pathlib import Path
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 CATALOG_FILE = SKILLS_DIR / "catalog.json"
 
-MAX_SKILL_CHARS = 14000
-MAX_PRESET_CHARS = 12000
-MAX_TOTAL_CHARS = 46000
-MAX_READ_CHARS = 22000
+MAX_SKILL_CHARS = 14000      # 单个技能全文注入上限
+MAX_PRESET_CHARS = 12000     # 专项指令上限
+MAX_TOTAL_CHARS = 46000      # 注入上下文总上限（超出部分改为 read_skill 按需读）
+MAX_READ_CHARS = 22000       # read_skill 工具单次返回上限
 
 ENV_WRAPPER = """【运行环境与工具约定（先读）】
 - 你运行在 soojoy-pt 编排器中，通过 run_shell 在容器化 Kali（root）里执行命令，用 run_nmap 做端口/服务识别；缺失工具首次调用会自动 apt 安装（sqlmap、ffuf、nuclei、hydra、dalfox、arjun 等都可直接用）。
@@ -55,13 +55,14 @@ def migrate_legacy_strix_dir(data: dict) -> None:
         for g in data.get("groups", []):
             files += [it.get("file", "") for it in g.get("items", [])]
         norm = [str(f).replace("\\", "/") for f in files if f]
+        # 清单结构异常或新引用不足时不做任何删除。
         if len(norm) < 50 or not any(f.startswith("SOOJOY_AI/") for f in norm):
             return
         if any(f.startswith("strix/") for f in norm):
-            return
+            return  # 新清单仍引用旧目录，不能删
         for f in norm:
             if f.startswith("SOOJOY_AI/") and not (SKILLS_DIR / f).is_file():
-                return
+                return  # 新目录文件不完整，等下次启动再清理
         shutil.rmtree(legacy, ignore_errors=True)
     except Exception:
         pass
@@ -147,6 +148,7 @@ def build_context(
     blocks: list[str] = [ENV_WRAPPER]
     loaded: list[str] = []
 
+    # 收敛 / 中文报告要求每次都带（防重复探测、防烧 token）。
     conv = entry_map().get("convergence")
     if conv:
         body = _wordlist_path_fix(read_text(conv["file"], MAX_PRESET_CHARS))
@@ -170,10 +172,12 @@ def build_context(
                     chosen.append(sid)
                 preloaded.add(sid)
         else:
+            # 允许直接把一段自由指令作为 preset 传入。
             blocks.append("## 本次专项指令\n" + preset)
 
     for sid in skill_ids or []:
         sid = str(sid).strip()
+        # 预设本身及其自动挂载的技能不再重复注入。
         if sid and sid not in chosen and sid not in preloaded:
             chosen.append(sid)
 

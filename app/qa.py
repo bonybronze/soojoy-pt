@@ -86,6 +86,7 @@ async def _run_tool(name: str, args: dict, sources: list[dict]) -> str:
             })
         return skill_kb._tool_detail_text(d)
 
+    # 物理兜底：即使模型伪造了其它工具名，也绝不执行。
     return f"[拒绝] 问答模式仅允许 search_skill_kb / read_skill_kb，不支持工具：{name}"
 
 
@@ -156,6 +157,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
                     "content": result,
                 })
 
+        # 达到工具轮次上限：去掉 tools，让模型基于已检索资料直接总结。
         messages.append({
             "role": "user",
             "content": "检索轮次已达上限，请基于上面已获取的技能资料直接给出最终中文回答；资料不足处明确说明。",
@@ -173,7 +175,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
             "truncated": True,
         }
 
-    except Exception as exc:
+    except Exception as exc:  # 不向 HTTP 层抛 500，返回可操作提示
         log.exception("skill qa 调用失败")
         low = str(exc).lower()
         hint = ""

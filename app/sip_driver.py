@@ -24,6 +24,7 @@ import wave
 
 RESULT_PREFIX = "RESULT "
 
+# 拨号后明确失败的 SIP 响应/状态（401 是注册/鉴权过程，baresip 会自动带凭据重试，不算失败）。
 FAIL_PATTERNS = [
     r"403 Forbidden", r"404 Not Found", r"480 Temporarily", r"486 Busy",
     r"487 Request Terminated", r"503 Service Unavailable", r"504 Server Timeout",
@@ -67,11 +68,15 @@ def build_config(a: dict, workdir: str, wav: str) -> tuple[str, str]:
             f";auth_user={user};auth_pass={pwd};regint=3600;timeout=60"
         )
     else:
+        # IP 白名单/免注册中继：用外显号或分机号做 From。
         from_user = caller or user or "soojoy-pt"
         account = (
             f"<{scheme}:{from_user}@{host}:{port}{transport_param}>;regint=0;timeout=60"
         )
 
+    # ausrc 直接指向 WAV：接通后 baresip 会把文件当麦克风源发给对端；
+    # auplay 也选 aufile，避免容器无声卡时打开 portaudio/alsa 失败。
+    # 注意：baresip 1.1 的账号必须写在配置目录的 accounts 文件里，config 不放账号行。
     config_text = "\n".join([
         "module_path /usr/lib/baresip/modules",
         "module aufile.so",
@@ -136,6 +141,7 @@ def main() -> int:
     auplay_sent = False
     fail = ""
     play_seconds = wav_seconds(wav)
+    # 拨通后至少给 3 秒建立媒体；播放时长 + 4 秒收尾。
     hangup_at = None
 
     def send(line: str) -> None:
@@ -160,6 +166,7 @@ def main() -> int:
 
                 if not ready and "baresip is ready" in low:
                     ready = True
+                    # 等注册（REGISTER 200 OK）落定；免注册场景也不影响。
                     time.sleep(3.0)
                     send(f"dial {target_uri}")
                     dial_sent = True
@@ -167,6 +174,7 @@ def main() -> int:
 
                 if dial_sent and not established:
                     if any(re.search(p, text, re.I) for p in ANSWER_PATTERNS):
+                        # 仅在拨号之后的 200 OK 才算接通（注册阶段的 200 OK 被时间窗排除）。
                         if time.time() - dial_at > 0.8:
                             established = True
                             ans_at = time.time()

@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from . import config
 from .runtime_settings import runtime
 
+# (正则, 中文原因)
 _DANGER_PATTERNS = [
     (re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+(/|~|\*|/\*)", re.I), "禁止递归强制删除根目录/家目录"),
     (re.compile(r"\bmkfs(\.\w+)?\b", re.I), "禁止格式化文件系统"),
@@ -44,14 +45,18 @@ def extract_host(target: str) -> str:
     t = (target or "").strip()
     if "://" in t:
         return (urlparse(t).hostname or "").lower()
+    # 裸 IPv6 带括号：[::1]:80
     m = re.match(r"^\[([^\]]+)\]", t)
     if m:
         return m.group(1).lower()
+    # 裸 IPv6（如 ::1、2001:db8::1，含 IPv6 CIDR 的地址段）不能按冒号切。
     if t.count(":") >= 2:
         return t.split("/")[0].lower()
+    # CIDR（如 10.0.0.0/24）不能按冒号切，先保留斜杠前的主机部分判断。
     return t.split("/")[0].split(":")[0].lower()
 
 
+# 向后兼容旧内部命名。
 _extract_host = extract_host
 
 
@@ -68,6 +73,7 @@ def normalize_allow_entry(raw: str) -> str:
     if not s:
         return ""
 
+    # CIDR 优先（含 / 且形如网段），避免被当成 URL 路径裁掉前缀。
     if "/" in s and _CIDR_RE.match(s):
         try:
             return str(ipaddress.ip_network(s, strict=False))
@@ -75,18 +81,20 @@ def normalize_allow_entry(raw: str) -> str:
             return ""
 
     if "://" in s:
+        # 完整 URL：hostname 自动去掉协议、端口、路径与 userinfo。
         try:
             s = urlparse(s).hostname or ""
         except ValueError:
             s = ""
     else:
+        # 裸 IPv6 带括号：[::1]:80 / [::1]
         m = re.match(r"^\[([^\]]+)\](?::\d+)?$", s)
         if m:
             s = m.group(1)
         else:
-            s = s.split("@")[-1]
-            s = re.split(r"[/?#]", s, 1)[0]
-            if s.count(":") == 1:
+            s = s.split("@")[-1]              # 去 userinfo
+            s = re.split(r"[/?#]", s, 1)[0]    # 去路径/查询/片段
+            if s.count(":") == 1:              # 域名/IPv4:端口
                 s = s.split(":", 1)[0]
 
     s = s.strip().rstrip(".")
@@ -113,6 +121,7 @@ def _host_allowed(host: str) -> bool:
             continue
 
         if host_ip is not None:
+            # 目标是 IP：只匹配 IP 精确项或 CIDR 网段。
             if "/" in item:
                 try:
                     if host_ip in ipaddress.ip_network(item, strict=False):
@@ -127,6 +136,7 @@ def _host_allowed(host: str) -> bool:
                     pass
             continue
 
+        # 目标是域名：CIDR 不参与；支持精确与 .example.com 通配（同时含根域）。
         if "/" in item:
             continue
         if item.startswith("."):
@@ -138,6 +148,9 @@ def _host_allowed(host: str) -> bool:
     return False
 
 
+# 内置保护域名：控制台/站点自身基础设施，任何情况下都禁止作为扫描或 AI 任务目标。
+# 优先级高于授权白名单——即使误把自有生产站加进白名单，也会在入口硬拦截。
+# 匹配根域及其全部子域（www.soojoy.net、a.b.soojoy.net 均命中；soojoy.net.evil.com 不命中）。
 _BUILTIN_BLOCKED_DOMAINS = ("soojoy.net",)
 
 
@@ -182,7 +195,17 @@ def valid_ports(ports: str) -> tuple[bool, str]:
     return True, ""
 
 
+# ---------------------------------------------------------------------------
+# 白名单智能扩展（对齐 C:\strix\cfg\add-target.py 的“子域 + 同 C 段旁站”规则）
+#
+# 参考做法：取注册主域 -> subfinder 枚举子域 -> 解析 A 记录 -> 每个 IPv4
+# 展开 /24（旁站）-> 写入 targets.txt。
+# 本控制台匹配器原生支持 “.根域” 通配与 CIDR，因此用一条通配覆盖全部子域
+# （含枚举后新出现的子域，且不依赖 subfinder），用一条 /24 CIDR 等价覆盖
+# 同 C 段，条目更少、即时生效；域名与 IP 两条匹配路径都会被覆盖。
+# ---------------------------------------------------------------------------
 
+# 常见多级公共后缀：注册主域取最后三段（参考 add-target.py 实现）。
 _MULTI_PARTIAL_SUFFIX = {
     "co.uk", "com.cn", "org.cn", "net.cn", "gov.cn", "edu.cn",
     "com.au", "net.au", "org.au", "co.jp", "co.kr", "com.hk", "com.tw",
@@ -268,8 +291,10 @@ def _entry_covers(existing: str, candidate: str) -> bool:
             return c_obj in e_obj
         if not e_is_net and not c_is_net:
             return e_obj == c_obj
+        # existing 是单 IP、candidate 是网段：单 IP 不可能覆盖整个网段。
         return False
 
+    # 域名族（含 .通配）。
     def _dom(x: str) -> tuple[bool, str]:
         if x.startswith("."):
             return True, x[1:].rstrip(".")
@@ -329,6 +354,7 @@ def expand_allow_targets(
             unrecognized.append(raw_s)
             continue
 
+        # 内置保护域名优先：即使扩展也不允许把自有基础设施加入白名单。
         if not _is_cidr(norm) and not _is_ipv4(norm) and not _is_ipv6(norm):
             host_for_block = norm[1:] if norm.startswith(".") else norm
             reason = _host_blocked(host_for_block)
@@ -336,10 +362,12 @@ def expand_allow_targets(
                 blocked.append({"input": raw_s, "reason": reason})
                 continue
 
+        # 1) 显式 CIDR：用户已给网段，原样保留，不做二次展开。
         if _is_cidr(norm):
             _add(norm)
             continue
 
+        # 2) 单 IP。
         if _is_ipv4(norm) or _is_ipv6(norm):
             if _is_ipv4(norm) and c_segment:
                 net = str(ipaddress.ip_network(f"{norm}/24", strict=False))
@@ -352,16 +380,20 @@ def expand_allow_targets(
                     notes.append(f"IPv6 地址 {norm} 不按 /24 展开（前缀语义过宽），仅加入该地址。")
             continue
 
+        # 3) 域名（可能本身已是 .通配）。
         is_wild = norm.startswith(".")
         host = norm[1:] if is_wild else norm
         root = root_domain(host)
 
         if subdomains:
+            # 一条 .root 通配覆盖根域与全部子域（等价且强于 subfinder 枚举）。
             _add("." + root)
         else:
+            # 关闭自动子域：保留输入形态（用户手动写的 .x 通配仍尊重）。
             _add(norm)
 
         if c_segment:
+            # 主域与“实际输入的子域”都解析：覆盖主站与输入主机所在 C 段。
             hosts_to_resolve = [root]
             if host != root and host not in hosts_to_resolve:
                 hosts_to_resolve.append(host)

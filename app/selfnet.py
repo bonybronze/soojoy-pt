@@ -31,6 +31,7 @@ _LOOPBACK_NAMES = {
     "ip6-loopback",
 }
 
+# 连接失败的常见英文/中文特征（curl/nmap/ssh 等）。
 _CONN_FAIL_RE = re.compile(
     r"failed to connect|connection refused|could not connect|connection timed out|"
     r"timed out|couldn'?t resolve host|name or service not known|no route to host|"
@@ -79,6 +80,8 @@ def split_host_port(target: str) -> tuple[str, int | None]:
     if m:
         return m.group(1).lower(), int(m.group(2)) if m.group(2) else None
 
+    # 裸 IPv6（含多个冒号且无括号）无法可靠区分 host 与端口，按无端口处理；
+    # 端口应由 run_nmap 的 ports 参数传入。
     if t.count(":") >= 2:
         return t.split("/", 1)[0].lower().rstrip("."), None
 
@@ -100,6 +103,7 @@ def _map_port_token(tok: str, web_port: int, orch_port: int) -> str:
     if "-" in tok:
         a, _, b = tok.partition("-")
         a, b = a.strip(), b.strip()
+        # 仅 a==b 的单端口范围（如 8090-8090）等价于单端口，可映射。
         if a.isdigit() and b.isdigit() and a == b and int(a) == web_port:
             return str(orch_port)
         return tok
@@ -147,6 +151,7 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
             return {"changed": False, "exec_host": raw_target,
                     "exec_ports": raw_ports or None, "note": ""}
 
+        # 最终端口规格：显式 ports 参数优先；否则用 target URL/host:port 内端口。
         if raw_ports:
             spec = raw_ports
         elif target_port:
@@ -157,6 +162,8 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
         console_in_target = target_port in (web_port, orch_port)
         console_in_ports = bool(spec) and _ports_mentions_console(spec, web_port, orch_port)
 
+        # 不能确定是控制台端口时（如扫 kali 自身 22、或未指定端口的常用端口扫描），
+        # 不改写主机，避免把“扫 kali 自身服务”误路由到 orchestrator。
         if not (console_in_target or console_in_ports):
             return {"changed": False, "exec_host": raw_target,
                     "exec_ports": spec or None, "note": ""}
@@ -168,6 +175,7 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
         else:
             mapped = str(orch_port)
 
+        # 去重保序（如 8090,8000 映射后出现两个 8000）。
         seen: set[str] = set()
         uniq: list[str] = []
         for t in mapped.split(","):

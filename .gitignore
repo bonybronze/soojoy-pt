@@ -38,3 +38,7 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# 打赏收款码为私有支付素材，不进入公开仓库；部署时自行放入 app/static/assets/
+app/static/assets/donate-wechat.jpg
+app/static/assets/donate-alipay.jpg

@@ -44,6 +44,7 @@ def _load() -> dict:
     except FileNotFoundError:
         return {}
     except Exception:
+        # 损坏文件保留现场，按未配置处理；设置时会原子覆盖。
         return {}
     if isinstance(data, dict) and data.get("salt") and data.get("hash"):
         return data
@@ -84,6 +85,7 @@ def setup(password: str) -> tuple[bool, str]:
             "hash": _hash_password(password, salt),
             "created_at": int(time.time()),
         })
+        # 首次设置（或删除 auth.json 后的重置）：清空所有旧会话。
         destroy_all_sessions()
         return True, ""
 
@@ -122,9 +124,12 @@ def change(old_password: str, new_password: str) -> tuple[bool, str]:
         return True, ""
 
 
+# ---------------------------------------------------------------------------
+# 登录会话（d326）：服务端会话表 + HttpOnly Cookie
+# ---------------------------------------------------------------------------
 COOKIE_NAME = "pt_session"
-SESSION_TTL = 12 * 3600
-_SESSION_TOUCH = 60
+SESSION_TTL = 12 * 3600        # 滑动空闲有效期：12 小时无请求过期
+_SESSION_TOUCH = 60            # last 落盘节流（秒），避免每个 API 请求都写盘
 _SESSION_MAX = 200
 _SESSIONS_PATH = AUTH_PATH.parent / "sessions.json"
 _sess_lock = threading.Lock()
@@ -185,6 +190,7 @@ def create_session(ip: str = "", ua: str = "") -> str:
 def get_session(token: str | None) -> dict | None:
     if not token:
         return None
+    # 密码文件被删除（忘记密码重置）后，即使会话表还在也一律失效。
     if not is_configured():
         return None
     now = int(time.time())

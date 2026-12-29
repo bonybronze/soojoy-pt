@@ -19,6 +19,7 @@ from typing import Any
 
 from . import config
 
+# FTS5 bm25 权重与官方 mcp/hexbrain-mcp.mjs 保持一致。
 _W_REPORTS = "bm25(reports_fts, 10.0, 6.0, 5.0, 4.0, 2.0, 1.0)"
 _W_CVES = "bm25(cves_fts, 8.0, 6.0, 6.0, 4.0, 2.0, 2.0, 1.0)"
 _W_PAYLOADS = "bm25(payloads_fts, 8.0, 4.0, 1.0)"
@@ -29,6 +30,9 @@ _PROTECTIONS = [
     "access", "login", "verify", "upload", "path", "token", "sandbox", "fix", "other",
 ]
 
+# ---------------------------------------------------------------------------
+# 基础
+# ---------------------------------------------------------------------------
 
 def _db_path() -> Path:
     return Path(config.settings.hexbrain_db)
@@ -84,6 +88,7 @@ def _money(v: Any) -> str:
         return "—"
 
 
+# 简单 TTL 缓存：同一任务/同一参数短时间内不重复查库。
 _cache: dict[str, tuple[float, str]] = {}
 _CACHE_TTL = 600
 
@@ -106,6 +111,9 @@ def _cache_set(key: str, val: str) -> None:
     _cache[key] = (time.time(), val)
 
 
+# ---------------------------------------------------------------------------
+# 分词 / 检索辅助（移植官方 ftsQuery、passages、payloadLines）
+# ---------------------------------------------------------------------------
 
 _TOKEN_SPLIT = re.compile(r"[^\w.+\-/#@?=&]+", re.UNICODE)
 _CJK_RE = re.compile(r"[一-鿿぀-ヿ가-힯]")
@@ -223,9 +231,13 @@ def _resolve_class(conn: sqlite3.Connection, topic: str) -> list[str]:
     names = [r["name"] for r in rows if r["name"]]
     if names:
         return names
+    # 兜底：weakness 模糊匹配（调用方按 weakness 列过滤）
     return []
 
 
+# ---------------------------------------------------------------------------
+# 工具实现（同步，在线程池里执行）
+# ---------------------------------------------------------------------------
 
 def _status() -> str:
     p = _db_path()
@@ -352,6 +364,7 @@ def _search_reports(args: dict[str, Any]) -> str:
         fq = fts_query(query) if query and not _has_cjk(query) else None
 
         if fq:
+            # 先只在标题/项目/弱点/漏洞类等元数据列检索，零命中再放宽到正文（与官方一致）。
             for expr in (
                 f"{{title program weakness vuln_class}} : ({fq})",
                 fq,
@@ -381,6 +394,7 @@ def _search_reports(args: dict[str, Any]) -> str:
                     rows = []
 
         if not rows:
+            # 中文查询 / FTS 异常 / 无关键词：LIKE 兜底。
             like_where = list(where)
             if query:
                 like_where.append("(r.title LIKE :q OR r.summary LIKE :q OR r.writeup LIKE :q)")
@@ -421,6 +435,7 @@ def _search_reports(args: dict[str, Any]) -> str:
         snip = re.sub(
             r"\s+", " ", r["fts_snippet"] if "fts_snippet" in r.keys() else ""
         ).strip()
+        # 元数据列检索时 snippet 可能只命中标题；此时从正文/摘要提取相关段落。
         if len(snip) < 60 or snip == (r["title"] or "").strip():
             kws = [w for w in re.split(r"[^\w.-]+", query or "") if len(w) > 2]
             ps = passages(r["writeup"] or r["summary"] or "", kws, 460, 1)
@@ -906,6 +921,7 @@ def _product_tokens_match(name: str, product: str | None) -> bool:
 
 
 def _cpe_product_matches(name: str, vendor: str, product: str) -> bool:
+    # 仅 vendor 相同（如 apache 下的 tomcat/log4j）不足以比较版本，必须产品对应。
     return _product_tokens_match(name, product)
 
 
@@ -976,6 +992,7 @@ def _cve_search(args: dict[str, Any]) -> str:
             meta_rows: dict[str, sqlite3.Row] = {}
             weak_rows: dict[str, sqlite3.Row] = {}
 
+            # 1) 元数据 FTS：只在 标题/厂商/产品 列匹配，避免正文提及污染
             if fq:
                 p: dict[str, Any] = {"mq": f"{{title vendor product}} : ({fq})"}
                 sql = (
@@ -990,6 +1007,7 @@ def _cve_search(args: dict[str, Any]) -> str:
                 except sqlite3.Error:
                     pass
 
+            # 2) 元数据 LIKE 兜底（中文/分词差异/产品名子串）
             p = {"q": _like(name)}
             sql = (
                 "SELECT c.* FROM cves c WHERE "
@@ -1001,6 +1019,7 @@ def _cve_search(args: dict[str, Any]) -> str:
             for r in conn.execute(sql, p).fetchall():
                 meta_rows.setdefault(r["id"], r)
 
+            # 3) 元数据命中太少时，才用全文/描述做弱相关兜底
             if len(meta_rows) < 3:
                 if fq:
                     p = {"fq": fq}
@@ -1230,6 +1249,9 @@ def _surface(args: dict[str, Any]) -> str:
     return _limit("\n".join(lines))
 
 
+# ---------------------------------------------------------------------------
+# 路由 / schema / 策略块
+# ---------------------------------------------------------------------------
 
 def call_sync(name: str, args: dict[str, Any] | None) -> str:
     args = args or {}
@@ -1267,7 +1289,7 @@ def call_sync(name: str, args: dict[str, Any] | None) -> str:
             out = f"[HexBrain] 未知工具：{name}"
     except sqlite3.Error as e:
         out = f"[HexBrain 数据库错误] {type(e).__name__}: {e}。可执行 python -m app.hexbrain_fetch --verify-only 检查库完整性。"
-    except Exception as e:
+    except Exception as e:  # 工具异常不能炸 agent 循环
         out = f"[HexBrain 查询异常] {type(e).__name__}: {e}"
 
     if cache_key:

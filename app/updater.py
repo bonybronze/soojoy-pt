@@ -43,6 +43,8 @@ RELEASE_BASE = (os.environ.get("PT_UPDATE_URL") or DEFAULT_RELEASE_BASE).strip()
 if not RELEASE_BASE.endswith("/"):
     RELEASE_BASE += "/"
 
+# 远端强制更新策略端点（d332）：默认取发布目录同级 feedback/force-policy.php；
+# 可用 PT_POLICY_URL 完全覆盖（私有化/离线部署）。任何拉取失败都按 fail-open 处理。
 POLICY_URL = (os.environ.get("PT_POLICY_URL") or "").strip() or urljoin(
     RELEASE_BASE, "../feedback/force-policy.php"
 )
@@ -67,6 +69,7 @@ def _safe_rel_path(name: str) -> str | None:
         return None
     parts = rel.split("/")
     if not parts or any(p in ("", ".", "..") for p in parts):
+        # 空段（//、尾部 /）、当前目录段、父目录穿越都不允许。
         return None
     return "/".join(parts)
 
@@ -94,12 +97,14 @@ _state: dict = {
     "restarting": False,
 }
 
+# 远端强制更新策略（d332）：feedback/force-policy.php（策略存 fb-data，经 PHP 只读输出）。
+# 拉取失败 / 清单不可用时一律 fail-open（required=False），避免站点故障或断网锁死客户。
 DEFAULT_FORCE_MESSAGE = "检测到重要更新，请立即升级到最新版本后再继续使用。"
 _force_lock = threading.Lock()
 _force_cache: dict = {
-    "loaded": False,
+    "loaded": False,          # 是否曾成功拿到 manifest + policy
     "force": False,
-    "required": False,
+    "required": False,        # 后端门禁 / 前端遮罩是否生效
     "message": DEFAULT_FORCE_MESSAGE,
     "min_version": "",
     "target": "",
@@ -112,6 +117,9 @@ _force_cache: dict = {
 }
 
 
+# ---------------------------------------------------------------------------
+# 版本与工具
+# ---------------------------------------------------------------------------
 def current_version() -> str:
     try:
         v = VERSION_FILE.read_text(encoding="utf-8").strip()
@@ -137,6 +145,9 @@ def is_newer(latest: str, current: str) -> bool:
     return (latest or "") != (current or "") and (latest or "") > (current or "")
 
 
+# ---------------------------------------------------------------------------
+# 远端强制更新策略（d332）
+# ---------------------------------------------------------------------------
 def _force_snapshot() -> dict:
     with _force_lock:
         return dict(_force_cache)
@@ -162,12 +173,14 @@ def _evaluate_force(latest: str, current: str, policy: dict | None) -> dict:
         "error": "",
     }
     if not isinstance(policy, dict):
+        # 策略文件缺失 / 损坏：fail-open，不拦截。
         base["loaded"] = False
         return base
 
     force_on = bool(policy.get("force"))
     minv = str(policy.get("min_version") or "").strip()
     if minv and not _VER_RE.match(minv):
+        # 非法门槛版本忽略，避免退化为字符串比较造成误判。
         minv = ""
     message = str(policy.get("message") or "").strip() or DEFAULT_FORCE_MESSAGE
     message = message[:200]
@@ -197,7 +210,7 @@ def fetch_policy() -> dict | None:
         raw = _http_get(url, timeout=10)
         data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except Exception:  # noqa: BLE001  任何网络/解析异常都视为“无策略”
         return None
 
 
@@ -210,7 +223,7 @@ def refresh_force_policy() -> dict:
         manifest = fetch_manifest()
         latest = str(manifest.get("version") or "")
         manifest_ok = bool(latest)
-    except Exception:
+    except Exception:  # noqa: BLE001
         manifest_ok = False
 
     policy = fetch_policy()
@@ -253,7 +266,7 @@ def start_policy_loop(interval: int = 600) -> None:
         while True:
             try:
                 refresh_force_policy()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
             time.sleep(interval)
 
@@ -277,14 +290,14 @@ def _http_get(url: str, timeout: int = HTTP_TIMEOUT) -> bytes:
         "User-Agent": "soojoy-pt-updater/1.0",
         "Cache-Control": "no-cache",
     })
-    with urlopen(req, timeout=timeout) as resp:
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 固定站点源
         return resp.read()
 
 
 def _http_download(url: str, dest: Path, max_bytes: int, on_progress) -> int:
     req = Request(url, headers={"User-Agent": "soojoy-pt-updater/1.0"})
     got = 0
-    with urlopen(req, timeout=HTTP_TIMEOUT) as resp, dest.open("wb") as f:
+    with urlopen(req, timeout=HTTP_TIMEOUT) as resp, dest.open("wb") as f:  # noqa: S310
         total = int(resp.headers.get("Content-Length") or 0)
         while True:
             chunk = resp.read(65536)
@@ -299,6 +312,9 @@ def _http_download(url: str, dest: Path, max_bytes: int, on_progress) -> int:
     return got
 
 
+# ---------------------------------------------------------------------------
+# 状态与日志
+# ---------------------------------------------------------------------------
 def _set(**kw) -> None:
     with _state_lock:
         _state.update(kw)
@@ -347,6 +363,7 @@ def _append_log(entry: dict) -> None:
 def get_state() -> dict:
     with _state_lock:
         snap = dict(_state)
+    # 重启后内存状态清空：回读最后一次结果，供前端展示“更新完成/失败”。
     if not snap.get("started_at") and STATE_FILE.is_file():
         try:
             snap["last"] = json.loads(STATE_FILE.read_text(encoding="utf-8"))
@@ -378,6 +395,9 @@ def list_backups() -> dict:
     return {"ok": True, "backups": items[:KEEP_BACKUPS], "history": list(reversed(history))}
 
 
+# ---------------------------------------------------------------------------
+# 清单
+# ---------------------------------------------------------------------------
 def fetch_manifest() -> dict:
     url = RELEASE_BASE + "manifest.json?t=" + str(int(time.time()))
     raw = _http_get(url)
@@ -395,6 +415,7 @@ def fetch_manifest() -> dict:
     has_files = isinstance(data.get("files"), list) and bool(data["files"])
 
     if mode == "files" or (not mode and files_base and has_files):
+        # 文件增量通道：files_base + files[]（每项 path/sha256/size）。
         if not files_base:
             raise RuntimeError("files 模式缺少合法的 files_base 字段")
         if not has_files:
@@ -403,6 +424,7 @@ def fetch_manifest() -> dict:
         data["files_base"] = files_base
         return data
 
+    # 兼容旧的整包 zip 通道（manifest 未声明 mode，或 mode=zip）。
     data["mode"] = "zip"
     for key in ("package", "package_sha256"):
         if not data.get(key):
@@ -447,6 +469,7 @@ def check_update() -> dict:
     try:
         manifest = fetch_manifest()
     except (URLError, HTTPError, TimeoutError, OSError, RuntimeError) as e:
+        # 更新源不可达时强制门禁必须放行，避免站点故障把客户锁死。
         with _force_lock:
             _force_cache.update({
                 "loaded": False, "force": False, "required": False,
@@ -464,6 +487,7 @@ def check_update() -> dict:
     latest = str(manifest["version"])
     newer = is_newer(latest, current)
     same = latest == current
+    # 本地版本高于线上：通常是已改代码但尚未发布的开发版，不能提示“更新”，也不应降级覆盖。
     ahead = (not newer) and (not same)
 
     mode = manifest.get("mode", "zip")
@@ -482,10 +506,11 @@ def check_update() -> dict:
                 except (TypeError, ValueError):
                     pass
 
+    # 同步刷新强制策略（policy.json 失败不影响更新检查，按 fail-open 处理）。
     try:
         policy = fetch_policy()
         force = _evaluate_force(latest, current, policy)
-    except Exception:
+    except Exception:  # noqa: BLE001
         force = {
             "loaded": False, "force": False, "required": False,
             "message": DEFAULT_FORCE_MESSAGE, "min_version": "",
@@ -519,6 +544,9 @@ def check_update() -> dict:
     }
 
 
+# ---------------------------------------------------------------------------
+# 备份 / 解压 / 校验 / 替换
+# ---------------------------------------------------------------------------
 def _iter_app_files(root: Path):
     for p in root.rglob("*"):
         if not p.is_file():
@@ -599,6 +627,7 @@ def _apply_staging(staging: Path) -> int:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         copied += 1
+    # 清理旧字节码，防止旧 .pyc 被优先加载。
     for d in APP_DIR.rglob("__pycache__"):
         if d.is_dir():
             shutil.rmtree(d, ignore_errors=True)
@@ -626,7 +655,7 @@ def _schedule_restart(delay: float = 2.0) -> None:
         time.sleep(delay)
         try:
             os.kill(os.getpid(), signal.SIGTERM)
-        except Exception:
+        except Exception:  # noqa: BLE001
             os._exit(0)
         time.sleep(8)
         os._exit(0)
@@ -634,6 +663,9 @@ def _schedule_restart(delay: float = 2.0) -> None:
     threading.Thread(target=_do, daemon=True).start()
 
 
+# ---------------------------------------------------------------------------
+# 后台任务
+# ---------------------------------------------------------------------------
 def start_update(force: bool = False) -> tuple[bool, str]:
     with _state_lock:
         if _state.get("running"):
@@ -702,7 +734,7 @@ def _run_update(force: bool) -> None:
         _set(stage="replace", percent=74, message="替换程序文件…")
         try:
             copied = _apply_staging(staging)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             _set(message="替换失败，正在自动回滚到备份…")
             if backup_path and backup_path.is_file():
                 _restore_backup(backup_path)
@@ -721,7 +753,7 @@ def _run_update(force: bool) -> None:
         )
         _persist_state()
         _schedule_restart()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         msg = str(e) or type(e).__name__
         _append_log({
             "action": "update", "ok": False, "from": current,
@@ -733,6 +765,7 @@ def _run_update(force: bool) -> None:
         )
         _persist_state()
     finally:
+        # 清理残留暂存目录（成功路径已删，失败路径保留现场便于排查时再清）。
         pass
 
 
@@ -756,6 +789,7 @@ def _run_files_update(manifest: dict, current: str, force: bool) -> None:
         staging = STAGING_ROOT / f"files-{int(time.time())}"
         staging.mkdir(parents=True, exist_ok=True)
 
+        # 1) 对比本地哈希，确定下载集合；force 时全部重下（强制重装）。
         todo: list[tuple[str, dict]] = []
         total_bytes = 0
         for rel, item in entries:
@@ -797,15 +831,18 @@ def _run_files_update(manifest: dict, current: str, force: bool) -> None:
                 _set(percent=16 + int(34 * idx / len(todo)),
                      message=f"已下载 {rel}（{idx}/{len(todo)}）")
 
+        # 2) 语法检查（暂存区只含本次变化的 .py，compileall 逐文件做语法校验）。
         _set(stage="extract", percent=54, message="校验文件并做 Python 语法检查…")
         if todo:
             _verify_manifest_files(staging, [item for _, item in todo])
             _compile_check(staging)
 
+        # 3) 整包备份当前 app/。
         _set(stage="backup", percent=64, message="备份当前版本…")
         backup_path = make_backup(current)
         _set(backup=backup_path.name)
 
+        # 4) 逐文件复制；中途失败立即用整包备份回滚。
         _set(stage="replace", percent=76, message="替换程序文件…")
         copied = 0
         try:
@@ -817,10 +854,11 @@ def _run_files_update(manifest: dict, current: str, force: bool) -> None:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 copied += 1
+            # 清理旧字节码，防止旧 .pyc 被优先加载。
             for d in APP_DIR.rglob("__pycache__"):
                 if d.is_dir():
                     shutil.rmtree(d, ignore_errors=True)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             _set(message="替换失败，正在自动回滚到备份…")
             if backup_path and backup_path.is_file():
                 _restore_backup(backup_path)
@@ -848,7 +886,7 @@ def _run_files_update(manifest: dict, current: str, force: bool) -> None:
         )
         _persist_state()
         _schedule_restart()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         msg = str(e) or type(e).__name__
         _append_log({
             "action": "update-files", "ok": False, "from": current, "to": latest,
@@ -904,7 +942,7 @@ def _run_rollback(backup: Path) -> None:
         )
         _persist_state()
         _schedule_restart()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         msg = str(e) or type(e).__name__
         _append_log({
             "action": "rollback", "ok": False, "from": current,

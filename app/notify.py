@@ -41,9 +41,10 @@ DRIVER_DST = NOTIFY_DIR / "sip_driver.py"
 LOG_PATH = NOTIFY_DIR / "notify-log.jsonl"
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
-CN_TZ = timezone(timedelta(hours=8))
+CN_TZ = timezone(timedelta(hours=8))  # 邮件时间统一北京时间（容器默认 UTC）
 
 
+# --------------------------------------------------------------------------- 配置
 def mail_config() -> dict:
     saved = (runtime.get().get("notify") or {}).get("mail") or {}
     m = {**DEFAULT_NOTIFY["mail"], **saved}
@@ -57,6 +58,7 @@ def mail_config() -> dict:
         m["smtp_port"] = int(m.get("smtp_port") or os.getenv("SITE_SMTP_PORT", "587"))
     except (TypeError, ValueError):
         m["smtp_port"] = 587
+    # d329 发送记录同步到网站 /sa（admin/pt-mail-log.php）
     m["site_log_token"] = m.get("site_log_token") or os.getenv("SITE_MAILLOG_TOKEN", "")
     m["site_log_url"] = (
         m.get("site_log_url")
@@ -90,6 +92,7 @@ def auto_enabled() -> bool:
     return bool((runtime.get().get("notify") or {}).get("auto_on_report", True))
 
 
+# --------------------------------------------------------------------------- 日志/事件
 def log_notify(rec: dict) -> dict:
     rec = {"ts": time.time(), **rec}
     try:
@@ -139,6 +142,7 @@ def _save_meta_notify(tid: str, part: dict) -> None:
     events.manager.update_meta(tid, notify=cur)
 
 
+# --------------------------------------------------------------------------- 邮件
 def _md_to_html(md: str) -> str:
     body = html.escape(md or "").replace("\r\n", "\n")
     body = re.sub(r"\n{2,}", "\n\n", body)
@@ -191,6 +195,7 @@ def _build_message(m: dict, to: str, subject: str, text: str,
     return msg
 
 
+# --------------------------------------------------------------------------- 网站 /sa 发送记录同步
 def _mail_content(text: str, attachments: list[Path] | None) -> dict:
     """收集邮件正文与报告 MD/HTML 原文，用于同步到网站 /sa；单文件截断保护。"""
     content: dict = {"body": (text or "")[:60000]}
@@ -253,7 +258,7 @@ async def _push_site_log(rec: dict, content: dict | None = None) -> dict:
         except Exception:
             ok = False
         return {"ok": ok, "status": r.status_code}
-    except Exception as e:
+    except Exception as e:  # 网络/DNS/超时等全部吞掉
         return {"ok": False, "detail": f"{type(e).__name__}: {e}"[:200]}
 
 
@@ -349,6 +354,7 @@ async def send_test_mail(to: str = "") -> dict:
     )
 
 
+# --------------------------------------------------------------------------- 语音 + SIP
 async def synthesize_tts(text: str, out_path: Path) -> None:
     c = call_config()
     if not c.get("tts_token"):
@@ -383,6 +389,7 @@ def build_speak_text(target: str) -> str:
             f"客户您好，{target or '本次渗透测试'}的报告已经生成，"
             "里面有漏洞复现、凭据和修复建议，邮件也发到您邮箱了，细节请看邮件。"
         )
+    # 豆包 TTS 单次建议 ≤180 字，超长截断避免接口报错。
     if len(text) > 170:
         text = text[:168] + "。"
     return text
@@ -416,6 +423,7 @@ async def make_sip_call(tid: str, text: str, *, force: bool = False) -> dict:
         _emit(tid, "notify.call", {"status": "failed", "detail": detail})
         return {"ok": False, "detail": detail}
 
+    # 驱动脚本同步到共享卷，Kali 容器内执行。
     try:
         shutil.copyfile(DRIVER_SRC, DRIVER_DST)
     except Exception:
@@ -437,7 +445,7 @@ async def make_sip_call(tid: str, text: str, *, force: bool = False) -> dict:
     cmd = f"python3 {shlex.quote(str(DRIVER_DST))} {shlex.quote(json.dumps(args, ensure_ascii=False))}"
     _emit(tid, "notify.call", {"status": "calling", "number": c.get("called_number"),
                               "host": c.get("sip_host")})
-    from .kali import kali
+    from .kali import kali  # 延迟导入，避免循环依赖
 
     try:
         output = await kali.run_simple(cmd, timeout=int(c.get("call_timeout", 75)) + 45)
@@ -472,6 +480,7 @@ async def make_sip_call(tid: str, text: str, *, force: bool = False) -> dict:
     return result
 
 
+# --------------------------------------------------------------------------- 报告生成后自动分发
 async def dispatch_report(tid: str, target: str, *, force: bool = False,
                           channels: list[str] | None = None) -> dict:
     """报告就绪后调用。force=True 为手动“立即通知”，忽略启用开关与去重。"""
@@ -484,6 +493,7 @@ async def dispatch_report(tid: str, target: str, *, force: bool = False,
     want = set(channels or ["mail", "call"])
     results: dict = {}
 
+    # 邮件：自动模式要求开关打开；手动模式只要邮箱完整就发。
     if "mail" in want:
         if force or m.get("enabled"):
             results["mail"] = await send_report_mail(tid, target, force=force)
@@ -491,6 +501,7 @@ async def dispatch_report(tid: str, target: str, *, force: bool = False,
             detail = "尚未保存客户邮箱，请在左侧「邮件通知」填写收件邮箱"
             _emit(tid, "notify.skipped", {"channel": "mail", "reason": "disabled", "message": detail})
 
+    # 电话：同上。
     if "call" in want:
         if force or c.get("enabled"):
             text = build_speak_text(target)
@@ -505,6 +516,7 @@ async def dispatch_report(tid: str, target: str, *, force: bool = False,
                 detail = "尚未配置客户 SIP 服务器（" + "、".join(missing) + "），请在左侧「电话通知」设置；或先在「邮件通知」留邮箱"
                 _emit(tid, "notify.skipped", {"channel": "call", "reason": "disabled", "message": detail})
 
+    # 两个通道都没启用且不是手动触发：给一次配置引导提示（每任务仅一次，由前端按事件展示）。
     if not force and not m.get("enabled") and not c.get("enabled"):
         _emit(tid, "notify.hint", {
             "message": "报告已生成：尚未启用邮件/电话通知。可在左侧「邮件通知」保存客户邮箱，"

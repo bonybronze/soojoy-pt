@@ -15,8 +15,10 @@ from strix.utils.resource_paths import get_strix_resource_path
 logger = logging.getLogger(__name__)
 
 _FRONTMATTER_PATTERN = re.compile(r"^---\s*\n(?P<body>.*?)\n---\s*\n", re.DOTALL)
+# Only skills with `template: jinja` in their frontmatter are rendered; the rest hold
+# literal `{{ }}` payloads.
 _SKILL_TEMPLATES = Environment(
-    autoescape=False,
+    autoescape=False,  # noqa: S701  # nosec B701 - prompts, not HTML
     undefined=StrictUndefined,
     trim_blocks=True,
     lstrip_blocks=True,
@@ -26,6 +28,8 @@ _SKILL_TEMPLATES = Environment(
 _INTERNAL_SKILL_CATEGORIES: frozenset[str] = frozenset({"scan_modes", "coordination", "analysis"})
 _ROOT_SKILL_CATEGORY = "root"
 
+# ``os.pathsep``-separated list of extra skill roots, read on every lookup so the
+# CLI can set it before the first prompt renders.
 SKILLS_DIR_ENV = "STRIX_SKILLS_DIR"
 
 _EXTRA_SKILL_DIRS: list[Path] = []

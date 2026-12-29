@@ -119,6 +119,7 @@ def _save(tid: str, md: str) -> tuple[str, str]:
     md_path = REPORTS_DIR / f"{tid}.md"
     html_path = REPORTS_DIR / f"{tid}.html"
     md_path.write_text(md, encoding="utf-8")
+    # 延迟导入：scan 模块在导入期依赖 agent，函数内导入避免循环。
     from .scan import _md_to_html, _REPORT_CSS
 
     body = _md_to_html(md)

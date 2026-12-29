@@ -110,6 +110,7 @@ def _last_top_pipe(cmd: str) -> int:
     return last
 
 
+# 仅识别常见的尾部重定向（2>/dev/null、2>&1、&>/dev/null、>/path 等），不追求覆盖 shell 全部语法。
 _REDIR_TAIL = re.compile(r"(?:\s+(?:2>&1|&>\S+|2>\S+|>\S+))+\s*$")
 
 
@@ -144,10 +145,11 @@ def _parse_tail_head(seg: str):
     while i < len(toks):
         t = toks[i]
         if t in ("-f", "-F", "--follow", "--follow=name", "--pid") or t.startswith("--follow="):
-            return None
+            return None  # 跟随模式：本身流式，不替换
         if t in ("-c", "--bytes") or t.startswith("--bytes="):
-            return None
+            return None  # 按字节输出：语义不同，不替换
         if t.startswith("-") and not t.startswith("--") and len(t) >= 2 and t[1].isdigit():
+            # 传统短选项带行数，如 -40
             try:
                 keep = int(t[1:])
             except ValueError:
@@ -180,6 +182,7 @@ def streamify_command(command: str):
     """
     cmd = command or ""
     if not cmd.strip() or "<<" in cmd:
+        # heredoc 正文可能含管道，无法安全定位；保守不改。
         return cmd, False, ""
     p = _last_top_pipe(cmd)
     if p < 0:

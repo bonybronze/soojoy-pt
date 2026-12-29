@@ -30,6 +30,7 @@ from .runtime_settings import DATA_DIR, runtime
 logger = logging.getLogger("soojoy-pt.install")
 
 DEFAULT_URL = "https://www.soojoy.net/pentest/feedback/install.php"
+# 与站点 install.php 的 INSTALL_INGEST_KEY 一致（弱防护：仅提高随意刷接口门槛）。
 INGEST_KEY = "HonaH3-CxTfn-NMOO16RjA6G3gSXU7G_"
 TIMEOUT = 10
 FIRST_DELAY = int(os.environ.get("PT_INSTALL_FIRST_DELAY", "20"))
@@ -57,10 +58,10 @@ def _clean(value, max_len: int) -> str:
 def _current_version() -> str:
     try:
         return _clean(updater.current_version(), 40)
-    except Exception:
+    except Exception:  # noqa: BLE001 - 版本读取失败不应阻断上报
         try:
             return _clean((Path(__file__).parent / "VERSION").read_text(encoding="utf-8"), 40)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return ""
 
 
@@ -78,7 +79,7 @@ def _load_state() -> dict:
             raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 state.update(raw)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 状态损坏时重建，不影响启动
         logger.warning("install state unreadable, rebuild: %s", e)
 
     if not isinstance(state.get("install_id"), str) or not state["install_id"]:
@@ -101,7 +102,7 @@ def _save_state(state: dict) -> None:
         except OSError:
             pass
         os.replace(tmp, STATE_PATH)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - 状态落盘失败不影响上报
         logger.debug("save install state failed: %s", e)
 
 
@@ -128,7 +129,7 @@ def _post(payload: dict) -> bool:
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning("install report unreachable: %s", e)
         return False
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("install report error: %s", e)
         return False
 
@@ -159,7 +160,7 @@ def report_once(force_event: str | None = None) -> bool:
     cfg: dict = {}
     try:
         cfg = runtime.get()
-    except Exception:
+    except Exception:  # noqa: BLE001
         cfg = {}
 
     payload = {
@@ -190,6 +191,8 @@ _report_once_unlocked = report_once
 
 
 def report_once(force_event: str | None = None) -> bool:
+    # 定时心跳线程与“设置变更立即上报”线程可能并发，串行化状态读-改-写，
+    # 避免 reports 计数覆盖，以及首次安装时两个线程生成不同 install_id。
     with _REPORT_LOCK:
         return _report_once_unlocked(force_event)
 
@@ -199,7 +202,7 @@ def _loop() -> None:
     while True:
         try:
             report_once()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 后台线程永不因异常退出
             logger.debug("install report loop error: %s", e)
         time.sleep(INTERVAL)
 
@@ -210,5 +213,5 @@ def start_report_loop() -> None:
         return
     try:
         threading.Thread(target=_loop, daemon=True, name="install-report").start()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         logger.warning("start install report loop failed: %s", e)

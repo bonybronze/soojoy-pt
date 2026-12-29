@@ -18,8 +18,12 @@ from typing import Awaitable, Callable
 
 import asyncssh
 
-from . import config
+from . import config, proxy_manager
 
+# ---------------------------------------------------------------------------
+# 工具目录：category -> 工具列表。每个工具唯一 bin；pkg 为 apt 包名（可与 bin 不同）。
+# 新增工具只需在这里加一行，前端折叠、安装、状态探测都会自动覆盖。
+# ---------------------------------------------------------------------------
 CATEGORIES: list[dict] = [
     {
         "id": "recon", "name": "信息收集", "icon": "◎",
@@ -114,6 +118,7 @@ CATEGORIES: list[dict] = [
     },
 ]
 
+# bin -> (apt 包名, 二进制名)，供旧逻辑（ensure_tool / tools.py）复用。
 TOOL_PACKAGES: dict[str, tuple[str, str]] = {}
 for _cat in CATEGORIES:
     for _t in _cat["tools"]:
@@ -122,12 +127,15 @@ for _cat in CATEGORIES:
 ALL_BINS = list(TOOL_PACKAGES.keys())
 ALL_PKGS = sorted({p for p, _ in TOOL_PACKAGES.values()})
 
+# 主命令名 -> 实际备用二进制名（如新版 Kali 的 httpx-toolkit 包只提供 httpx-toolkit）。
+# 探测时二者任一存在即视为已安装；缺失主命令时由 ensure_alias / 状态脚本补兼容软链。
 ALT_BINS: dict[str, str] = {}
 for _cat in CATEGORIES:
     for _t in _cat["tools"]:
         if _t.get("alt"):
             ALT_BINS[_t["bin"]] = _t["alt"]
 
+# 后台安装 worker（在 kali 容器内运行；/data 为共享持久化卷）。
 _WORKER_SH = r'''#!/usr/bin/env bash
 set -u
 JOB=/data/apt-job.json
@@ -203,7 +211,10 @@ class KaliClient:
                         await asyncio.sleep(2)
             raise last_err
 
-    async def run_simple(self, command: str, timeout: int = 15) -> str:
+    async def run_simple(self, command: str, timeout: int = 15, *, _wrap: bool = True) -> str:
+        # d348：代理模式下统一注入代理环境变量 / nmap -sT 降级 / proxychains 包装。
+        if _wrap:
+            command = proxy_manager.wrap_command(command)
         conn = await self.connect()
         result = await asyncio.wait_for(conn.run(command, check=False), timeout=timeout)
         return (result.stdout or "") + (result.stderr or "")
@@ -217,10 +228,17 @@ class KaliClient:
         pty: bool = False,
         idle_timeout: float | None = None,
         on_idle: Callable[..., Awaitable[None]] | None = None,
+        _wrap: bool = True,
     ) -> dict:
+        # d348：代理模式下统一包装（与 run_simple 同一注入点）。
+        if _wrap:
+            command = proxy_manager.wrap_command(command)
         conn = await self.connect()
         timeout = timeout or config.settings.tool_timeout
         started = time.time()
+        # pty=True：分配伪终端。多数命令在管道（非 TTY）下会块缓冲 stdout，
+        # 且 nmap/whatweb 等进度类工具在非 TTY 不刷新进度；PTY 下按行输出、
+        # 可接收 Ctrl+C 让前台进程优雅退出（如 nmap 中断时仍打印已发现结果）。
         create_kwargs: dict = {}
         if pty:
             create_kwargs.update(term_type="xterm-256color", term_size=(240, 50))
@@ -250,6 +268,8 @@ class KaliClient:
         stop_task = asyncio.create_task(stop_event.wait()) if stop_event is not None else None
 
         async def idle_loop():
+            # 长命令（爆破/扫描）长时间无输出时周期性回调，供前端提示“仍在运行”，
+            # 避免 tail 缓冲或脚本不打印进度时界面像卡死。
             last_beat = time.time()
             while True:
                 await asyncio.sleep(1.0)
@@ -276,6 +296,7 @@ class KaliClient:
 
             if stop_task is not None and stop_task in done and not wait_task.done():
                 killed = True
+                # PTY 下先送 Ctrl+C（SIGINT 给前台进程组），给 3 秒优雅退出，再强杀。
                 if pty and getattr(proc, "stdin", None) is not None:
                     try:
                         proc.stdin.write(b"\x03")
@@ -398,6 +419,8 @@ class KaliClient:
         binaries = ALL_BINS
         if not binaries:
             return {}
+        # 每个工具一段：主命令或 alt 二进制存在即视为已安装；
+        # 仅 alt 存在时顺手补 /usr/local/bin 兼容软链，保证 agent/终端直接调主命令。
         blocks = []
         for b in binaries:
             alt = ALT_BINS.get(b)
@@ -450,6 +473,7 @@ class KaliClient:
             "job": job,
         }
 
+    # ---------------- 后台批量安装 ----------------
     async def _ensure_worker(self):
         b64 = base64.b64encode(_WORKER_SH.encode("utf-8")).decode("ascii")
         await self.run_simple(
@@ -467,6 +491,7 @@ class KaliClient:
             return {"started": False, "reason": "已有安装任务在进行中", "job": current}
         await self._ensure_worker()
         quoted = " ".join(shlex.quote(p) for p in packages)
+        # setsid 脱离 SSH 会话；stdio 全部重定向，channel 关闭后 apt 继续跑。
         cmd = (
             f"setsid bash /data/apt-worker.sh {shlex.quote(label)} {quoted} "
             "</dev/null >/dev/null 2>&1 &"
@@ -486,6 +511,7 @@ class KaliClient:
         return await self.start_install(ALL_PKGS, "一键安装全部精选工具")
 
     async def install_kali_large(self) -> dict:
+        # Kali 官方完整大合集（含桌面与大量工具，体积约 10GB+）。
         return await self.start_install(["kali-linux-large"], "完整 Kali 大合集 kali-linux-large")
 
     async def install_status(self) -> dict | None:

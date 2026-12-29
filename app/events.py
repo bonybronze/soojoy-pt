@@ -38,6 +38,8 @@ class TaskManager:
                         "seq": 0,
                         "stop_emitted": False,
                     }
+                    # 服务重启后没有协程继续跑 running/queued 任务；若仍标记运行中，
+                    # 前端会永久显示“运行中”，且停止信号无人消费。启动时统一回收为 stopped。
                     if meta.get("status") in ("running", "queued"):
                         meta["status"] = "stopped"
                         meta["interrupted"] = True

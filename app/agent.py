@@ -32,6 +32,8 @@ SYSTEM_PROMPT = """你是 soojoy-pt 授权渗透测试控制台的 AI 执行助�
 当前时间：{now}。"""
 
 
+# 各档位 AI agent 自动推进的最大轮次（轮次是唯一的自动推进硬上限）。
+# token 仅做累计记录与实时展示，不设累计上限、不做费用熔断；实际消耗由模型提供商按 token 计费。
 TIER_TURNS = {"quick": 80, "standard": 200, "deep": 500}
 
 
@@ -84,6 +86,7 @@ def compact_tool_messages(messages: list, keep_recent: int = 8,
     return messages
 
 
+# 模型服务商可重试的瞬时错误：限流 / 网关 / 服务端 5xx / 连接与读超时。
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
 
@@ -125,6 +128,7 @@ async def _stream_chat_once(client, *, model, messages, tools_schema,
             stream_options={"include_usage": True}, **stream_kwargs
         )
     except Exception as e:
+        # 个别 OpenAI 兼容端点不支持 stream_options.include_usage：去掉该参数重试一次。
         if "stream_options" in str(e).lower() or "include_usage" in str(e).lower():
             stream = await client.chat.completions.create(**stream_kwargs)
         else:
@@ -219,12 +223,13 @@ async def _finalize_client_report(tid: str, target: str, final_text: str,
             "md_url": f"/api/reports/{tid}/download?fmt=md",
             "html_url": f"/api/reports/{tid}/download?fmt=html",
         })
+        # d28：报告就绪后按通知配置自动发客户邮件/打电话；后台执行，绝不阻塞任务终态。
         try:
             from . import notify as _notify
             asyncio.create_task(_notify.dispatch_report(tid, target))
         except Exception:
             pass
-    except Exception as e:
+    except Exception as e:  # 报告失败不能拖垮任务结束
         events.manager.emit(tid, "tool.output", {
             "stream": "stderr",
             "chunk": f"[report] 交付报告收尾异常：{type(e).__name__}: {e}\n",
@@ -285,7 +290,9 @@ async def run_agent(
     skill_block, loaded_skills = skills_lib.build_context(
         skill_ids, preset, extra=callback_extra
     )
+    # HexBrain 案例库就位时追加检索策略；未安装返回空串，不影响原有提示。
     hb_block = hexbrain.strategy_block()
+    # 第三方技能库（skill_kb）就位时追加按需检索策略；未导入返回空串。
     kb_block = skill_kb.strategy_block()
 
     mgr.update_meta(tid, status="running")
@@ -313,6 +320,9 @@ async def run_agent(
         mgr.update_meta(tid, status="error", error="missing api key")
         return
 
+    # max_retries=0：重试统一由应用层 _stream_chat_once 外层负责（首字节前的
+    # 5xx/429/连接错误做有限退避，并向前端推送 agent.retry），避免 SDK 静默重试
+    # 把“卡住”放大到数分钟且前端无感知；生成中断后不自动重试以免重复执行工具。
     client = AsyncOpenAI(
         base_url=provider["base_url"],
         api_key=provider["api_key"],
@@ -370,6 +380,7 @@ async def run_agent(
             mgr.update_meta(tid, turns=turn)
             mgr.emit(tid, "agent.thinking", {"turn": turn})
 
+            # 多轮后旧工具结果会让上下文膨胀、首字变慢；请求前做保守压缩（不破坏工具配对）。
             compact_tool_messages(
                 messages,
                 keep_recent=getattr(s, "tool_compact_keep_recent", 8),
@@ -378,6 +389,8 @@ async def run_agent(
                 tail=getattr(s, "tool_compact_tail", 1000),
             )
 
+            # 流式请求；首字节前遇到 5xx/429/连接抖动做有限退避重试，
+            # 避免服务商一次瞬时 500 就让跑了很多轮、消耗大量 token 的任务整体失败。
             msg_dict = None
             usage = None
             stream_attempts = int(getattr(s, "llm_stream_retries", 3) or 3)
@@ -428,6 +441,7 @@ async def run_agent(
                     tid, tokens=total_tokens,
                     prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                 )
+                # 实时 token 消耗：每轮 LLM 返回后推送，前端 chip/事件流即时刷新。
                 mgr.emit(tid, "task.tokens", {
                     "turn": turn,
                     "prompt_tokens": pt,
@@ -440,6 +454,7 @@ async def run_agent(
 
             messages.append({k: v for k, v in msg_dict.items() if v is not None})
 
+            # 模型生成期间用户点了停止：处理本轮结果前先收尾，避免把已停止任务覆盖成 done。
             if mgr.is_stopped(tid):
                 await _finalize_stopped(
                     tid, target, total_tokens, prompt_tokens, completion_tokens,
@@ -488,6 +503,7 @@ async def run_agent(
                     }
                 )
 
+        # 达到轮次上限
         note = "已达到最大轮次上限，任务停止自动推进；完整过程见下方实时事件流。"
         mgr.emit(tid, "agent.final", {"text": note})
         await _finalize_client_report(tid, target, note, lhost, lport)
@@ -504,6 +520,7 @@ async def run_agent(
         )
 
     except Exception as e:
+        # 等待模型响应期间用户点了停止：按“已停止”收尾并补报告，而不是报任务错误。
         if mgr.is_stopped(tid):
             await _finalize_stopped(
                 tid, target, total_tokens, prompt_tokens, completion_tokens,
