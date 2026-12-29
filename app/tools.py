@@ -1,0 +1,619 @@
+"""工具注册表、参数校验与执行分发。
+
+- 结构化工具（run_nmap）对 target 做白名单硬校验，参数走枚举/正则，避免 shell 注入；
+- run_shell 是受限通用通道：危险命令拦截 + 首工具按需安装 + 全程流式与审计；
+- 所有工具输出既实时推给前端，也截断后回灌给大模型。
+"""
+import re
+import shlex
+
+from . import (
+    access_hosts, config, events, guard, hexbrain, revshell, selfnet,
+    shell_stream, skill_kb, skills_lib,
+)
+from .kali import TOOL_PACKAGES, kali
+
+TOOL_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "run_nmap",
+            "description": "对【已授权且在白名单内】的目标执行 nmap 端口与服务版本识别。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "目标 IP/域名，必须在授权白名单内；扫描控制台自身可直接用默认 http://127.0.0.1:8090，后端会自动适配到 Kali 容器可达的内网地址",
+                    },
+                    "profile": {
+                        "type": "string",
+                        "enum": ["quick", "service", "full"],
+                        "description": "quick=常用端口+版本(默认,较快)；service=附加默认 NSE 脚本；full=全端口(很慢，慎用)",
+                    },
+                    "ports": {
+                        "type": "string",
+                        "description": "可选端口规格，如 22,80,443 或 1-1000；仅允许数字/逗号/连字符",
+                    },
+                },
+                "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_shell",
+            "description": (
+                "在 Kali 执行容器内运行一条受限 shell 命令，用于调用 nmap 之外的工具"
+                "（如 nuclei/ffuf/sqlmap/nikto 等）或查看系统信息。禁止破坏性命令。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "要执行的完整命令"},
+                    "timeout": {
+                        "type": "integer",
+                        "description": "超时秒数，默认 180，最大 900",
+                    },
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_tools",
+            "description": "列出扫描工具清单及在 Kali 中的安装状态；缺失工具会在首次调用时按需 apt 安装。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "reverse_shell",
+            "description": (
+                "授权黑盒测试中用于漏洞复现的反弹 Shell 助手：生成各语言 payload"
+                "（bash/nc/python/php/perl/powershell，可 URL 编码），并在 Kali 内管理"
+                "后台监听（listen/status/stop，自动选择 ncat/nc/socat/python3）与自动探测 LHOST。"
+                "仅可用于白名单内已授权目标；生成 payload 不执行，监听在 Kali 容器内运行。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["payload", "listen", "start", "status", "stop", "detect_lhost"],
+                        "description": "payload=生成反弹命令；listen/start=起后台监听；status=查看监听与回连日志；stop=停止监听；detect_lhost=探测 Kali 可达 IP",
+                    },
+                    "lhost": {"type": "string", "description": "回调地址（目标可达的 Kali/中继 IP 或域名）"},
+                    "lport": {"type": "integer", "description": "监听端口，默认 4444（1024-65535）"},
+                    "shell": {
+                        "type": "string",
+                        "description": "payload 类型：auto(全部)/bash/bash_named_pipe/nc_fifo/nc_e/python3/php/perl/powershell",
+                    },
+                    "encode": {"type": "boolean", "description": "是否额外输出 URL 编码版本（用于 Web 参数/命令注入）"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_skill",
+            "description": (
+                "读取内置的 SOOJOY.AI 渗透打法/技能文档（漏洞原理、检测步骤、payload 思路、工具用法）。"
+                "当需要某类漏洞的具体测试方法时调用，例如 sql_injection、xss、ssrf、idor、rce、"
+                "ssti、xxe、csrf、weak_password_detection、nuclei、sqlmap、ffuf、subfinder 等；"
+                "也可读取 brute-01..brute-12 弱口令专项与 sqli/sqli-round2 注入专项。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "skill": {
+                        "type": "string",
+                        "description": "技能 id，如 sql_injection、xss、idor、weak_password_detection、brute-04、sqli",
+                    }
+                },
+                "required": ["skill"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "register_access",
+            "description": (
+                "当你在【已授权且在白名单内】目标上拿到可复用的访问通道时调用："
+                "SSH/WinRM 账号密码或私钥、Webshell 地址与口令、反弹 shell 会话标识等，"
+                "登记到控制台「维护列表」库并自动入库激活，可直接用于后续客户运维与内网横向。"
+                "仅可登记白名单内目标；同一主机不要重复登记（反弹会话请带 shell_id=监听端口，会自动合并）；"
+                "密码/私钥会加密存储，操作全程审计。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "目标 IP 或域名（必须在授权白名单内）"},
+                    "kind": {"type": "string", "enum": ["ssh", "winrm", "webshell", "revshell"], "description": "通道类型"},
+                    "channel": {"type": "string", "enum": ["regular", "temp"], "description": "regular=客户授权的正规运维通道(SSH/堡垒机)；temp=渗透临时通道(webshell/反弹shell)，默认 temp"},
+                    "port": {"type": "integer", "description": "SSH/WinRM 端口，SSH 默认 22"},
+                    "username": {"type": "string", "description": "登录用户名（SSH/WinRM）"},
+                    "password": {"type": "string", "description": "登录密码或 webshell 口令（加密存储）"},
+                    "private_key": {"type": "string", "description": "SSH 私钥全文（可选，加密存储）"},
+                    "ws_url": {"type": "string", "description": "webshell 完整 URL（kind=webshell 必填）"},
+                    "ws_param": {"type": "string", "description": "webshell 密码/参数名，如 x、cmd、pass（默认 cmd）"},
+                    "ws_type": {"type": "string", "enum": ["php-cmd", "php-eval", "aspx-cmd", "jsp-cmd"], "description": "php-cmd=参数值直接是系统命令；php-eval=菜刀式 PHP 代码参数；默认 php-cmd"},
+                    "shell_id": {"type": "string", "description": "反弹 shell 监听/会话标识（kind=revshell）"},
+                    "customer": {"type": "string", "description": "客户/站点名称（可选）"},
+                    "name": {"type": "string", "description": "主机备注名（可选，默认用地址生成）"},
+                    "notes": {"type": "string", "description": "凭据来源、获取方式、权限级别、到期/清理建议等"},
+                },
+                "required": ["host", "kind"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "host_exec",
+            "description": (
+                "在【已入库】的运维主机（SSH/Webshell）上执行一条命令，"
+                "用于从已控跳板机或内网立足点做内网发现、横向与取证。host_id 来自 register_access "
+                "成功返回，或内网任务目标中的【入口主机】；只能操作 active 主机，命令全程审计，"
+                "凭据由后端保管，不要在参数里索要或填写密码。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "host_id": {"type": "string", "description": "维护列表库 ID（h_ 开头）"},
+                    "command": {"type": "string", "description": "要在该主机上执行的 shell 命令"},
+                    "timeout": {"type": "integer", "description": "超时秒数，默认 60，最大 300"},
+                },
+                "required": ["host_id", "command"],
+            },
+        },
+    },
+]
+
+
+def available_schemas() -> list[dict]:
+    """基础工具始终挂载；HexBrain 启用时挂状态工具，数据库就位后再挂检索工具。"""
+    schemas = list(TOOL_SCHEMAS)
+    if hexbrain.is_enabled():
+        schemas.append(hexbrain.STATUS_SCHEMA)
+        if hexbrain.available():
+            schemas.extend(hexbrain.TOOL_SCHEMAS)
+    if skill_kb.is_enabled() and skill_kb.available():
+        schemas.extend(skill_kb.TOOL_SCHEMAS)
+    return schemas
+
+
+def _truncate(text: str) -> str:
+    limit = config.settings.max_tool_output_chars
+    if len(text) <= limit:
+        return text
+    head = limit // 6
+    tail = limit - head
+    return (
+        text[:head]
+        + f"\n...[输出过长，已截断 {len(text) - limit} 字符；完整实时输出见界面事件流]...\n"
+        + text[-tail:]
+    )
+
+
+async def _emit_output(tid: str, stream: str, chunk: str):
+    events.manager.emit(tid, "tool.output", {"stream": stream, "chunk": chunk})
+
+
+async def _maybe_ensure_first_tool(tid: str, command: str):
+    """若命令首词是已知工具且未安装，则按需安装（安装日志实时推送）。"""
+    m = re.match(
+        r"^\s*(?:sudo\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*([A-Za-z0-9_.\-]+)",
+        command or "",
+    )
+    if not m:
+        return
+    binary = m.group(1)
+    if binary in TOOL_PACKAGES and not await kali.is_installed(binary):
+        await kali.ensure_tool(binary, lambda s, c: _emit_output(tid, s, c))
+
+
+async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure: bool = True) -> str:
+    mgr = events.manager
+
+    ok, reason = guard.check_command(command)
+    if not ok:
+        mgr.emit(tid, "tool.blocked", {"command": command, "reason": reason})
+        return f"[命令已被安全策略拦截] {reason}"
+
+    if ensure:
+        try:
+            await _maybe_ensure_first_tool(tid, command)
+        except Exception as e:
+            mgr.emit(tid, "tool.output", {"stream": "stderr", "chunk": f"[pt] 工具检查失败：{e}\n"})
+
+    timeout = max(1, min(int(timeout or config.settings.tool_timeout), 900))
+    stop_event = mgr.get(tid)["stop"]
+
+    orig_command = command
+    stream_note = ""
+    try:
+        new_cmd, changed, note = shell_stream.streamify_command(command)
+        if changed and await shell_stream.ensure_filter(kali):
+            command = new_cmd
+            stream_note = note
+    except Exception:
+        pass
+    if not command.lstrip().startswith("export "):
+        command = "export PYTHONUNBUFFERED=1; " + command
+
+    mgr.emit(tid, "tool.start", {"command": command, "timeout": timeout})
+    if stream_note:
+        await _emit_output(tid, "stdout", stream_note)
+
+    buf: list[str] = []
+
+    async def on_output(stream: str, chunk: str):
+        buf.append(chunk)
+        await _emit_output(tid, stream, chunk)
+
+    async def on_idle(elapsed: float, total_bytes: int):
+        low = orig_command.lower()
+        if re.search(r"\|\s*(tail|head)\b", low):
+            hint = "命令末尾的 tail/head 会缓冲到结束；已尽量改为实时输出，若仍无进度，请用 tee 落盘并让脚本定期打印进度"
+        elif any(k in low for k in (
+            "brute", "hydra", "medusa", "svcrack", "svwar", "ffuf", "sqlmap", "nmap",
+            "gobuster", "dirb", "nikto", "enum4linux", "masscan", "naabu", "wfuzz",
+        )):
+            hint = "爆破/扫描按批次输出，长时间无新行多为正在等待目标响应或脚本未打印进度"
+        else:
+            hint = "命令仍在运行，暂无新输出"
+        mgr.emit(tid, "tool.heartbeat", {
+            "elapsed": elapsed, "bytes": total_bytes, "hint": hint,
+        })
+
+    result = await kali.run_stream(
+        command, on_output, timeout=timeout, stop_event=stop_event,
+        idle_timeout=15.0, on_idle=on_idle,
+    )
+    mgr.emit(tid, "tool.result", result)
+
+    output = "".join(buf)
+    flags = []
+    if result["timed_out"]:
+        flags.append("TIMEOUT")
+    if result["killed"]:
+        flags.append("KILLED")
+    flag_txt = (" " + "/".join(flags)) if flags else ""
+    hint = ""
+    try:
+        hint = selfnet.shell_self_hint(command, result.get("rc"), output)
+    except Exception:
+        hint = ""
+    if hint:
+        await _emit_output(tid, "stdout", hint + "\n")
+    body = f"$ {command}\n{output}\n"
+    if hint:
+        body += hint + "\n"
+    body += f"[exit={result['rc']} duration={result['duration']}s{flag_txt}]"
+    return _truncate(body)
+
+
+async def _run_nmap(tid: str, args: dict) -> str:
+    target = str(args.get("target", "")).strip()
+    ok, reason = guard.is_target_allowed(target)
+    if not ok:
+        events.manager.emit(tid, "tool.blocked", {"tool": "run_nmap", "reason": reason})
+        return f"[目标被白名单拦截] {reason}"
+
+    profile = str(args.get("profile", "quick") or "quick").strip()
+    if profile not in ("quick", "service", "full"):
+        profile = "quick"
+    ports = str(args.get("ports", "") or "").strip()
+    ports_ok, ports_reason = guard.valid_ports(ports)
+    if not ports_ok:
+        return f"[参数错误] {ports_reason}"
+
+    raw_target = target
+    adapt = selfnet.adapt_nmap_target(target, ports)
+    if adapt.get("changed"):
+        note = adapt.get("note") or ""
+        if note:
+            await _emit_output(tid, "stdout", note + "\n")
+        target = adapt["exec_host"]
+        if adapt.get("exec_ports"):
+            ports = adapt["exec_ports"]
+
+    if not await kali.ensure_tool("nmap", lambda s, c: _emit_output(tid, s, c)):
+        return "[错误] nmap 按需安装失败，无法执行；请在 Kali 容器内手动 apt-get install nmap 后重试。"
+
+    host_timeout = {"quick": 240, "service": 500, "full": 800}[profile]
+    parts = [
+        "nmap", "-Pn", "-n", "-T4", "--open", "-sV",
+        "--max-retries", "1", "--stats-every", "10s",
+        "--host-timeout", f"{host_timeout}s",
+    ]
+    if profile == "service":
+        parts.append("-sC")
+    if profile == "full":
+        parts.append("-p-")
+    elif ports:
+        parts += ["-p", ports]
+    parts.append(shlex.quote(target))
+    command = " ".join(parts)
+
+    timeout = {"quick": 300, "service": 600, "full": 900}[profile]
+    out = await _exec_shell(tid, command, timeout=timeout, ensure=False)
+
+    adapt_note = (adapt.get("note") or "") if adapt.get("changed") else ""
+    if adapt_note:
+        out = adapt_note + "\n" + out
+
+    if not adapt.get("changed"):
+        try:
+            diag = selfnet.empty_loopback_hint(raw_target, out)
+            if diag and "[网络诊断]" not in out:
+                await _emit_output(tid, "stdout", diag + "\n")
+                out = out + "\n" + diag
+        except Exception:
+            pass
+    return out
+
+
+async def _run_shell(tid: str, args: dict) -> str:
+    command = str(args.get("command", "")).strip()
+    if not command:
+        return "[参数错误] command 不能为空"
+    timeout = args.get("timeout")
+    return await _exec_shell(tid, command, timeout=timeout, ensure=True)
+
+
+async def _reverse_shell(tid: str, args: dict) -> str:
+    action = str(args.get("action", "payload")).strip()
+    try:
+        port = revshell.normalize_port(args.get("lport"))
+    except ValueError as e:
+        return f"[参数错误] {e}"
+
+    if action == "detect_lhost":
+        return await _exec_shell(tid, revshell.detect_lhost_cmd(), timeout=30, ensure=False)
+
+    if action == "payload":
+        lhost = str(args.get("lhost", "")).strip()
+        if not lhost:
+            return (
+                "[参数错误] 生成 payload 需要 lhost。可先调用 action=detect_lhost 获取 Kali IP；"
+                "外部目标需填写目标可达的公网/中继地址。"
+            )
+        try:
+            return revshell.build_payload_text(
+                lhost, port,
+                shell=str(args.get("shell", "auto") or "auto"),
+                encode=bool(args.get("encode", False)),
+            )
+        except ValueError as e:
+            return f"[参数错误] {e}"
+
+    if action in ("listen", "start"):
+        out = await _exec_shell(tid, revshell.listener_start_cmd(port), timeout=30, ensure=False)
+        if "STARTED" in out or "ALREADY_RUNNING" in out:
+            await _auto_register_listener(tid, port, args, out)
+        return out
+    if action == "status":
+        return await _exec_shell(tid, revshell.listener_status_cmd(), timeout=30, ensure=False)
+    if action == "stop":
+        return await _exec_shell(tid, revshell.listener_stop_cmd(port), timeout=30, ensure=False)
+    return f"[参数错误] 未知 action：{action}"
+
+
+async def _auto_register_listener(tid: str, port: int, args: dict, start_out: str) -> None:
+    """监听拉起成功后，自动在「维护列表」登记一条 revshell 临时通道（与 register_access 按 shell_id 合并）。"""
+    try:
+        lhost = str(args.get("lhost", "")).strip()
+        if not lhost:
+            try:
+                det = await _exec_shell(tid, revshell.detect_lhost_cmd(), timeout=30, ensure=False)
+                lhost = revshell.parse_lhost(det)
+            except Exception:
+                lhost = ""
+        payload = ""
+        if lhost:
+            try:
+                payload = revshell.build_payload_text(
+                    lhost, port, shell=str(args.get("shell", "auto") or "auto")
+                )
+            except Exception:
+                payload = ""
+        notes = (
+            "反弹监听自动登记（reverse_shell listen）。\n"
+            + (f"LHOST={lhost} LPORT={port}\n" if lhost else "")
+            + "监听进程/日志在 Kali 容器 /data/listeners；目标回连后可用 "
+            "register_access(kind=revshell, host=目标IP, shell_id=" + str(port) + ") 补全目标并合并。\n"
+            "启动输出：\n" + start_out[-800:]
+        )
+        data = {
+            "name": f"反弹Shell监听:{port}",
+            "kind": "revshell",
+            "channel": "temp",
+            "host": lhost or f"listener:{port}",
+            "port": port,
+            "shell_id": str(port),
+            "rev_lhost": lhost,
+            "rev_payload": payload,
+            "notes": notes,
+        }
+        existing = access_hosts.find_by_shell_id(str(port))
+        if existing:
+            rec = access_hosts.update_host(existing["id"], data, actor="ai")
+            if rec and rec.get("status") != "active":
+                rec = access_hosts.set_status(rec["id"], "active", actor="ai")
+        else:
+            rec = access_hosts.add_host(
+                data, status="active", auth_source="ai",
+                source_task=tid, actor="ai", auto_activate=True,
+            )
+        if rec:
+            events.manager.emit(tid, "host.active", {
+                "id": rec["id"], "name": rec.get("name"),
+                "kind": "revshell", "status": "active",
+            })
+    except Exception as e:
+        try:
+            events.manager.emit(tid, "host.register_error",
+                                {"error": f"{type(e).__name__}: {e}"})
+        except Exception:
+            pass
+
+
+async def _read_skill(_tid: str, args: dict) -> str:
+    skill = str(args.get("skill", "")).strip()
+    if not skill:
+        return "[参数错误] skill 不能为空"
+    return skills_lib.read_skill(skill)
+
+
+async def _register_access(tid: str, args: dict) -> str:
+    host = str(args.get("host", "")).strip()
+    kind = str(args.get("kind", "")).strip()
+    if not host:
+        return "[参数错误] host 不能为空（反弹 shell 也请填写目标/回调地址）"
+    ok, reason = guard.is_target_allowed(host)
+    if not ok:
+        events.manager.emit(tid, "tool.blocked", {"tool": "register_access", "reason": reason})
+        return f"[目标被白名单拦截] 不能登记未授权主机：{reason}"
+    if kind not in ("ssh", "winrm", "webshell", "revshell"):
+        return f"[参数错误] 未知通道类型：{kind}"
+    if kind == "webshell" and not str(args.get("ws_url", "")).strip():
+        return "[参数错误] webshell 必须提供 ws_url"
+
+    shell_id = str(args.get("shell_id", "")).strip()
+    existing = access_hosts.find_by_shell_id(shell_id) if (kind == "revshell" and shell_id) else None
+    try:
+        if existing:
+            rec = access_hosts.update_host(existing["id"], dict(args), actor="ai")
+            if rec and rec.get("status") != "active":
+                rec = access_hosts.set_status(rec["id"], "active", actor="ai")
+            access_hosts.add_audit(
+                "host.auto_confirm", existing["id"],
+                f"AI 登记合并并自动激活 来源任务={tid}", "ai",
+            )
+        else:
+            rec = access_hosts.add_host(
+                dict(args), status="active", auth_source="ai",
+                source_task=tid, actor="ai", auto_activate=True,
+            )
+    except Exception as e:
+        return f"[登记失败] {type(e).__name__}: {e}"
+
+    events.manager.emit(tid, "host.active", {
+        "id": rec["id"], "name": rec.get("name"),
+        "kind": kind, "status": rec.get("status"),
+    })
+    return (
+        f"[已自动接入维护列表] {rec.get('name')}（{kind}/{rec.get('channel')}，id={rec['id']}，状态=已入库）。"
+        "可在专业模式「主机」面板查看并连接：SSH/Webshell 可直接执行命令、管理文件；"
+        "反弹会话可在该条目管理监听状态、Payload 与回连日志。凭据加密存储、操作全程审计；"
+        "客户报告仍须按要求原样记录凭据与获取过程。"
+    )
+
+
+async def _host_exec(tid: str, args: dict) -> str:
+    hid = str(args.get("host_id", "")).strip()
+    cmd = str(args.get("command", "")).strip()
+    if not hid or not cmd:
+        return "[参数错误] host_id 与 command 均为必填"
+    h = access_hosts.get_host(hid)
+    if not h:
+        return f"[主机不存在] {hid}；请先用 register_access 登记，或在「维护列表」面板添加。"
+    if h.get("status") != "active":
+        return (f"[主机不可用] {h.get('name')} 当前状态={h.get('status')}，"
+                "请先在专业模式「维护列表」面板将其激活（已归档/已清理需重新入库）。")
+    try:
+        timeout = max(5, min(int(args.get("timeout") or 60), 300))
+    except (TypeError, ValueError):
+        timeout = 60
+    access_hosts.add_audit("host.exec_ai", hid, cmd[:500], actor="ai")
+    try:
+        r = await access_hosts.exec_on_host(h, cmd, timeout=timeout)
+    except Exception as e:
+        access_hosts.add_audit("host.exec_ai_error", hid, f"{type(e).__name__}: {e}"[:300], actor="ai")
+        return f"[执行失败] {type(e).__name__}: {e}"
+    out = r.get("out") or ""
+    err = r.get("err") or ""
+    if err:
+        out += "\n[stderr]\n" + err
+    if not out.strip():
+        out = "(无输出)"
+    limit = config.settings.max_tool_output_chars
+    if len(out) > limit:
+        out = out[:limit] + "\n…[输出已截断]"
+    return f"[host {h.get('name')} rc={r.get('rc')}]\n{out}"
+
+
+async def _list_tools(tid: str, _args: dict) -> str:
+    status = await kali.installed_status()
+    events.manager.emit(tid, "tool.result", {"tool": "list_tools", "installed": status})
+    lines = ["工具安装状态（缺失者首次调用时自动 apt 安装）："]
+    for binary, installed in status.items():
+        lines.append(f"  {binary:<14} {'已安装' if installed else '未安装（按需）'}")
+    return "\n".join(lines)
+
+
+async def dispatch(tid: str, name: str, args: dict) -> str:
+    events.manager.emit(tid, "tool.call", {"name": name, "arguments": args})
+    try:
+        if name == "run_nmap":
+            return await _run_nmap(tid, args)
+        if name == "run_shell":
+            return await _run_shell(tid, args)
+        if name == "list_tools":
+            return await _list_tools(tid, args)
+        if name == "reverse_shell":
+            return await _reverse_shell(tid, args)
+        if name == "read_skill":
+            return await _read_skill(tid, args)
+        if name == "register_access":
+            return await _register_access(tid, args)
+        if name == "host_exec":
+            return await _host_exec(tid, args)
+        if name == "hb_status" or name.startswith("hb_"):
+            return await hexbrain.dispatch(tid, name, args)
+        if name in ("search_skill_kb", "read_skill_kb"):
+            return await skill_kb.dispatch(tid, name, args)
+        return f"[错误] 未知工具：{name}"
+    except Exception as e:
+        events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
+        return f"[工具异常] {type(e).__name__}: {e}"
+
+
+async def run_direct(tid: str, command: str):
+    """direct 模式：不经大模型，直接执行一条命令（终端直连/底座自检）。"""
+    mgr = events.manager
+    mgr.update_meta(tid, status="running")
+    mgr.emit(tid, "task.started", {"mode": "direct", "command": command})
+
+    ok, reason = guard.check_command(command)
+    if not ok:
+        mgr.emit(tid, "tool.blocked", {"command": command, "reason": reason})
+        mgr.emit(tid, "task.error", {"message": f"命令被安全策略拦截：{reason}"})
+        mgr.update_meta(tid, status="blocked", error=reason)
+        return
+
+    try:
+        await _exec_shell(tid, command, ensure=True)
+        if mgr.is_stopped(tid):
+            mgr.emit(tid, "task.stopped", {"reason": "用户停止"})
+            mgr.update_meta(tid, status="stopped")
+            return
+        mgr.emit(tid, "task.done", {"summary": "direct command finished"})
+        mgr.update_meta(tid, status="done")
+    except Exception as e:
+        msg = f"{type(e).__name__}: {e}"
+        mgr.emit(tid, "task.error", {"message": msg})
+        mgr.update_meta(tid, status="error", error=msg[:500])
+
+
+async def installed_status() -> dict[str, bool]:
+    return await kali.installed_status()

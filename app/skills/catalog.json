@@ -1,0 +1,1749 @@
+{
+  "version": 1,
+  "source": "usestrix/strix-agent 1.8.1 skills + C:\\strix 专项指令（仅授权目标使用）",
+  "count": 93,
+  "groups": [
+    {
+      "group": "侦察扫描",
+      "items": [
+        {
+          "id": "asset_discovery",
+          "kind": "skill",
+          "cn": "被动资产发现",
+          "desc": "证书透明、TLS SAN、被动 DNS、ASN/IP 枚举，找子域之外的攻击面",
+          "file": "SOOJOY_AI/reconnaissance/asset_discovery.md",
+          "auto": false
+        },
+        {
+          "id": "infrastructure_lifecycle",
+          "kind": "skill",
+          "cn": "失陷/漂移资产排查",
+          "desc": "排查弃用或归属漂移的域名、邮件、更新系统、包、脚本、代理等资产",
+          "file": "SOOJOY_AI/reconnaissance/infrastructure_lifecycle.md",
+          "auto": false
+        },
+        {
+          "id": "internal_network",
+          "kind": "skill",
+          "cn": "内网渗透",
+          "desc": "内网主机服务发现、AD、文件共享、管理接口、横向信任与网段边界",
+          "file": "SOOJOY_AI/reconnaissance/internal_network.md",
+          "auto": false
+        },
+        {
+          "id": "httpx",
+          "kind": "skill",
+          "cn": "存活/指纹探测",
+          "desc": "探测存活、端口、标题、指纹等 HTTP 指纹信息",
+          "file": "SOOJOY_AI/tooling/httpx.md",
+          "auto": false
+        },
+        {
+          "id": "katana",
+          "kind": "skill",
+          "cn": "站点爬虫",
+          "desc": "抓取页面、JS、已知文件，控制深度与并发",
+          "file": "SOOJOY_AI/tooling/katana.md",
+          "auto": false
+        },
+        {
+          "id": "naabu",
+          "kind": "skill",
+          "cn": "端口扫描",
+          "desc": "轻量端口扫描，带限速与验证",
+          "file": "SOOJOY_AI/tooling/naabu.md",
+          "auto": false
+        },
+        {
+          "id": "nmap",
+          "kind": "skill",
+          "cn": "Nmap 端口/服务探测",
+          "desc": "两遍式端口与服务识别，沙箱内限速边界扫描",
+          "file": "SOOJOY_AI/tooling/nmap.md",
+          "auto": false
+        },
+        {
+          "id": "nuclei",
+          "kind": "skill",
+          "cn": "Nuclei 模板扫描",
+          "desc": "按模板批量扫 CVE、默认页、错误配置与已知暴露面",
+          "file": "SOOJOY_AI/tooling/nuclei.md",
+          "auto": false
+        },
+        {
+          "id": "subfinder",
+          "kind": "skill",
+          "cn": "子域枚举",
+          "desc": "被动方式枚举子域名，便于汇总站点资产",
+          "file": "SOOJOY_AI/tooling/subfinder.md",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "爆破枚举",
+      "items": [
+        {
+          "id": "ffuf",
+          "kind": "skill",
+          "cn": "目录/参数爆破",
+          "desc": "字典 fuzz 目录、文件、参数，带匹配与过滤策略",
+          "file": "SOOJOY_AI/tooling/ffuf.md",
+          "auto": false
+        },
+        {
+          "id": "sqlmap",
+          "kind": "skill",
+          "cn": "sqlmap 注入工具",
+          "desc": "SQL 注入自动化探测与枚举，非交互执行",
+          "file": "SOOJOY_AI/tooling/sqlmap.md",
+          "auto": false
+        },
+        {
+          "id": "weak_password_detection",
+          "kind": "skill",
+          "cn": "弱口令/凭证爆破",
+          "desc": "弱口令、凭证填充、爆破，用常见口令与系统生成口令尝试登录",
+          "file": "SOOJOY_AI/vulnerabilities/weak_password_detection.md",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "漏洞测试",
+      "items": [
+        {
+          "id": "agentic_system_security",
+          "kind": "skill",
+          "cn": "AI Agent/MCP 系统安全",
+          "desc": "Agent 与 MCP 工具生态：越权、工具滥用、跨租户隔离、供应链",
+          "file": "SOOJOY_AI/vulnerabilities/agentic_system_security.md",
+          "auto": false
+        },
+        {
+          "id": "argument_injection",
+          "kind": "skill",
+          "cn": "参数/命令注入",
+          "desc": "argv 构造、CLI 解析、选项走私、配置文件解析导致的参数注入",
+          "file": "SOOJOY_AI/vulnerabilities/argument_injection.md",
+          "auto": false
+        },
+        {
+          "id": "authentication_jwt",
+          "kind": "skill",
+          "cn": "认证/JWT/OIDC",
+          "desc": "令牌伪造、算法混淆、声明篡改",
+          "file": "SOOJOY_AI/vulnerabilities/authentication_jwt.md",
+          "auto": false
+        },
+        {
+          "id": "broken_function_level_authorization",
+          "kind": "skill",
+          "cn": "功能级授权越权（BFLA）",
+          "desc": "动作/管理功能级授权失效，越权调用接口与操作",
+          "file": "SOOJOY_AI/vulnerabilities/broken_function_level_authorization.md",
+          "auto": false
+        },
+        {
+          "id": "browser_security",
+          "kind": "skill",
+          "cn": "浏览器内部安全",
+          "desc": "postMessage、XS-Leaks、Service Worker、Web Worker、CSP 与跨域状态机",
+          "file": "SOOJOY_AI/vulnerabilities/browser_security.md",
+          "auto": false
+        },
+        {
+          "id": "business_logic",
+          "kind": "skill",
+          "cn": "业务逻辑缺陷",
+          "desc": "流程绕过、状态篡改、违反业务不变量",
+          "file": "SOOJOY_AI/vulnerabilities/business_logic.md",
+          "auto": false
+        },
+        {
+          "id": "csrf",
+          "kind": "skill",
+          "cn": "跨站请求伪造（CSRF）",
+          "desc": "令牌绕过、SameSite、CORS 误配、状态变更请求滥用",
+          "file": "SOOJOY_AI/vulnerabilities/csrf.md",
+          "auto": false
+        },
+        {
+          "id": "header_injection",
+          "kind": "skill",
+          "cn": "HTTP 头注入",
+          "desc": "CRLF/响应拆分、缓存投毒、Host 混淆、Cookie 固定",
+          "file": "SOOJOY_AI/vulnerabilities/header_injection.md",
+          "auto": false
+        },
+        {
+          "id": "http_request_smuggling",
+          "kind": "skill",
+          "cn": "HTTP 请求走私",
+          "desc": "CL.TE/TE.CL/H2.CL/H2.TE 与 HTTP/2  desync",
+          "file": "SOOJOY_AI/vulnerabilities/http_request_smuggling.md",
+          "auto": false
+        },
+        {
+          "id": "idor",
+          "kind": "skill",
+          "cn": "越权访问（IDOR/BOLA）",
+          "desc": "对象级授权失效，跨账号读取或改动他人数据",
+          "file": "SOOJOY_AI/vulnerabilities/idor.md",
+          "auto": false
+        },
+        {
+          "id": "information_disclosure",
+          "kind": "skill",
+          "cn": "信息泄露",
+          "desc": "报错信息、调试端点、元数据、源码外泄",
+          "file": "SOOJOY_AI/vulnerabilities/information_disclosure.md",
+          "auto": false
+        },
+        {
+          "id": "insecure_deserialization",
+          "kind": "skill",
+          "cn": "不安全反序列化",
+          "desc": "Java/Python/PHP/.NET/Ruby/Node 反序列化 gadget 链与类型混淆",
+          "file": "SOOJOY_AI/vulnerabilities/insecure_deserialization.md",
+          "auto": false
+        },
+        {
+          "id": "insecure_file_uploads",
+          "kind": "skill",
+          "cn": "不安全文件上传",
+          "desc": "扩展名/内容类型绕过、文件名遍历导致上传 webshell",
+          "file": "SOOJOY_AI/vulnerabilities/insecure_file_uploads.md",
+          "auto": false
+        },
+        {
+          "id": "llm_prompt_injection",
+          "kind": "skill",
+          "cn": "LLM 提示注入",
+          "desc": "OWASP LLM01：直接/间接注入、越狱、指令走私、下游影响",
+          "file": "SOOJOY_AI/vulnerabilities/llm_prompt_injection.md",
+          "auto": false
+        },
+        {
+          "id": "mass_assignment",
+          "kind": "skill",
+          "cn": "批量赋值",
+          "desc": "API 参数未授权字段绑定与提权",
+          "file": "SOOJOY_AI/vulnerabilities/mass_assignment.md",
+          "auto": false
+        },
+        {
+          "id": "nosql_injection",
+          "kind": "skill",
+          "cn": "NoSQL 注入",
+          "desc": "MongoDB 操作符、认证绕过、盲注提取，及 Redis/Dynamo/ES/Neo4j 面",
+          "file": "SOOJOY_AI/vulnerabilities/nosql_injection.md",
+          "auto": false
+        },
+        {
+          "id": "open_redirect",
+          "kind": "skill",
+          "cn": "开放重定向",
+          "desc": "钓鱼跳转、OAuth 令牌窃取、白名单绕过",
+          "file": "SOOJOY_AI/vulnerabilities/open_redirect.md",
+          "auto": false
+        },
+        {
+          "id": "path_traversal_lfi_rfi",
+          "kind": "skill",
+          "cn": "路径遍历/文件包含",
+          "desc": "目录穿越读取文件、LFI/RFI 到代码执行",
+          "file": "SOOJOY_AI/vulnerabilities/path_traversal_lfi_rfi.md",
+          "auto": false
+        },
+        {
+          "id": "prototype_pollution",
+          "kind": "skill",
+          "cn": "原型链污染",
+          "desc": "JS 对象合并污染、Node RCE 链与过滤绕过",
+          "file": "SOOJOY_AI/vulnerabilities/prototype_pollution.md",
+          "auto": false
+        },
+        {
+          "id": "query_language_injection",
+          "kind": "skill",
+          "cn": "查询语言注入",
+          "desc": "JSONPath/JMESPath/OData/LDAP/Cypher/XPath 等查询表达式注入",
+          "file": "SOOJOY_AI/vulnerabilities/query_language_injection.md",
+          "auto": false
+        },
+        {
+          "id": "race_conditions",
+          "kind": "skill",
+          "cn": "竞态条件",
+          "desc": "TOCTOU、双花、并发状态篡改",
+          "file": "SOOJOY_AI/vulnerabilities/race_conditions.md",
+          "auto": false
+        },
+        {
+          "id": "rce",
+          "kind": "skill",
+          "cn": "远程命令执行（RCE）",
+          "desc": "命令注入、反序列化、模板注入、代码求值导致的远程执行",
+          "file": "SOOJOY_AI/vulnerabilities/rce.md",
+          "auto": false
+        },
+        {
+          "id": "semantic_confusion",
+          "kind": "skill",
+          "cn": "跨组件语义混淆",
+          "desc": "解析差异、规范化不匹配、身份漂移、字段重载、内部跳转不一致",
+          "file": "SOOJOY_AI/vulnerabilities/semantic_confusion.md",
+          "auto": false
+        },
+        {
+          "id": "sql_injection",
+          "kind": "skill",
+          "cn": "SQL 注入",
+          "desc": "联合查询、盲注、报错注入、ORM 绕过等",
+          "file": "SOOJOY_AI/vulnerabilities/sql_injection.md",
+          "auto": false
+        },
+        {
+          "id": "ssrf",
+          "kind": "skill",
+          "cn": "服务端请求伪造（SSRF）",
+          "desc": "访问云元数据、探测内网服务、协议走私",
+          "file": "SOOJOY_AI/vulnerabilities/ssrf.md",
+          "auto": false
+        },
+        {
+          "id": "ssti",
+          "kind": "skill",
+          "cn": "服务端模板注入（SSTI）",
+          "desc": "Jinja/Velocity/Freemarker/Thymeleaf/Twig 等引擎识别、沙箱逃逸与 RCE 链",
+          "file": "SOOJOY_AI/vulnerabilities/ssti.md",
+          "auto": false
+        },
+        {
+          "id": "subdomain_takeover",
+          "kind": "skill",
+          "cn": "子域接管",
+          "desc": "悬空 DNS 记录与未认领云资源导致的子域接管",
+          "file": "SOOJOY_AI/vulnerabilities/subdomain_takeover.md",
+          "auto": false
+        },
+        {
+          "id": "xss",
+          "kind": "skill",
+          "cn": "跨站脚本（XSS）",
+          "desc": "反射型、存储型、DOM 型及规范化绕过的 HTML/脚本注入",
+          "file": "SOOJOY_AI/vulnerabilities/xss.md",
+          "auto": false
+        },
+        {
+          "id": "xxe",
+          "kind": "skill",
+          "cn": "XML 外部实体（XXE）",
+          "desc": "外部实体导致文件泄露与 XML 解析器 SSRF",
+          "file": "SOOJOY_AI/vulnerabilities/xxe.md",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "框架与技术栈",
+      "items": [
+        {
+          "id": "api_spec_testing",
+          "kind": "skill",
+          "cn": "API 规格驱动测试",
+          "desc": "按 OpenAPI/Swagger/Postman 清单逐个端点测授权、注入、逻辑",
+          "file": "SOOJOY_AI/custom/api_spec_testing.md",
+          "auto": false
+        },
+        {
+          "id": "dependency_cve_scanning",
+          "kind": "skill",
+          "cn": "供应链 CVE 扫描",
+          "desc": "扫 lockfile 已知依赖漏洞，生成依赖漏洞报告（无需动态 PoC）",
+          "file": "SOOJOY_AI/custom/dependency_cve_scanning.md",
+          "auto": false
+        },
+        {
+          "id": "django",
+          "kind": "skill",
+          "cn": "Django 应用安全",
+          "desc": "ORM 注入、中间件、认证会话、模板问题",
+          "file": "SOOJOY_AI/frameworks/django.md",
+          "auto": false
+        },
+        {
+          "id": "fastapi",
+          "kind": "skill",
+          "cn": "FastAPI 应用安全",
+          "desc": "ASGI、依赖注入与 API 漏洞",
+          "file": "SOOJOY_AI/frameworks/fastapi.md",
+          "auto": false
+        },
+        {
+          "id": "nestjs",
+          "kind": "skill",
+          "cn": "NestJS 应用安全",
+          "desc": "守卫、管道、装饰器、模块边界、多传输认证",
+          "file": "SOOJOY_AI/frameworks/nestjs.md",
+          "auto": false
+        },
+        {
+          "id": "nextjs",
+          "kind": "skill",
+          "cn": "Next.js 应用安全",
+          "desc": "App Router、Server Actions、RSC、Edge Runtime 漏洞",
+          "file": "SOOJOY_AI/frameworks/nextjs.md",
+          "auto": false
+        },
+        {
+          "id": "springboot",
+          "kind": "skill",
+          "cn": "Spring Boot 安全",
+          "desc": "MVC/WebFlux、Security、Actuator、Jackson、SpEL、序列化等",
+          "file": "SOOJOY_AI/frameworks/springboot.md",
+          "auto": false
+        },
+        {
+          "id": "graphql",
+          "kind": "skill",
+          "cn": "GraphQL 安全",
+          "desc": "内省、解析器注入、批量攻击、授权绕过",
+          "file": "SOOJOY_AI/protocols/graphql.md",
+          "auto": false
+        },
+        {
+          "id": "oauth",
+          "kind": "skill",
+          "cn": "OAuth/OIDC 安全",
+          "desc": "跳转篡改、令牌泄露、PKCE 绕过、客户端误配",
+          "file": "SOOJOY_AI/protocols/oauth.md",
+          "auto": false
+        },
+        {
+          "id": "active_directory",
+          "kind": "skill",
+          "cn": "Active Directory",
+          "desc": "Kerberos Roasting、委派、AD CS、NTLM 中继、DACL、凭据转储",
+          "file": "SOOJOY_AI/technologies/active_directory.md",
+          "auto": false
+        },
+        {
+          "id": "auth0",
+          "kind": "skill",
+          "cn": "Auth0 租户安全",
+          "desc": "规则/动作误配、范围提升、MFA 绕过、跨应用令牌混淆",
+          "file": "SOOJOY_AI/technologies/auth0.md",
+          "auto": false
+        },
+        {
+          "id": "electron_desktop_apps",
+          "kind": "skill",
+          "cn": "Electron 桌面应用",
+          "desc": "渲染/preload/IPC/主进程边界、自定义协议、存储与更新信任",
+          "file": "SOOJOY_AI/technologies/electron_desktop_apps.md",
+          "auto": false
+        },
+        {
+          "id": "firebase",
+          "kind": "skill",
+          "cn": "Firebase 安全",
+          "desc": "Firestore/Storage Rules、Realtime、Auth、Functions 客户端信任",
+          "file": "SOOJOY_AI/technologies/firebase.md",
+          "auto": false
+        },
+        {
+          "id": "grafana_prometheus",
+          "kind": "skill",
+          "cn": "Grafana/Prometheus",
+          "desc": "可观测性暴露面导致的 SSRF、凭据窃取、RCE、内网横向",
+          "file": "SOOJOY_AI/technologies/grafana_prometheus.md",
+          "auto": false
+        },
+        {
+          "id": "llm_applications",
+          "kind": "skill",
+          "cn": "LLM 应用全链路",
+          "desc": "RAG/嵌入/Agent/模型服务，覆盖 OWASP LLM01-10 全项",
+          "file": "SOOJOY_AI/technologies/llm_applications.md",
+          "auto": false
+        },
+        {
+          "id": "supabase",
+          "kind": "skill",
+          "cn": "Supabase 安全",
+          "desc": "RLS、PostgREST、Edge Functions、服务密钥暴露",
+          "file": "SOOJOY_AI/technologies/supabase.md",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "弱口令爆破（12 项）",
+      "items": [
+        {
+          "id": "brute-01",
+          "kind": "brute",
+          "cn": "Web 登录表单爆破（ffuf）",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-01.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-02",
+          "kind": "brute",
+          "cn": "API / Token 认证爆破",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-02.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-03",
+          "kind": "brute",
+          "cn": "GraphQL 登录批量爆破",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-03.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-04",
+          "kind": "brute",
+          "cn": "网络服务爆破（SSH / FTP / Telnet / SMB / RDP）",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-04.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-05",
+          "kind": "brute",
+          "cn": "数据库服务弱口令",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-05.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-06",
+          "kind": "brute",
+          "cn": "默认与厂商凭据检测",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-06.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-07",
+          "kind": "brute",
+          "cn": "用户名枚举",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-07.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-08",
+          "kind": "brute",
+          "cn": "密码喷洒（单口令对多用户，防锁定）",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-08.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-09",
+          "kind": "brute",
+          "cn": "凭据填充（Credential Stuffing）",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-09.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-10",
+          "kind": "brute",
+          "cn": "多步认证绕过",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-10.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-11",
+          "kind": "brute",
+          "cn": "可预测 / 系统生成口令",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-11.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "brute-12",
+          "kind": "brute",
+          "cn": "口令策略与弱随机评审（分析为主，不铺大字典）",
+          "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+          "file": "presets/brute-12.txt",
+          "skills": [
+            "weak_password_detection"
+          ],
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "专项指令",
+      "items": [
+        {
+          "id": "sqli",
+          "kind": "preset",
+          "cn": "SQL 注入定向（SQLi＋sqlmap）",
+          "desc": "遍历入参/编码层/报错/布尔/时间/联合注入，确认后 sqlmap 只读枚举",
+          "file": "presets/sqli.txt",
+          "skills": [
+            "sql_injection",
+            "sqlmap"
+          ],
+          "auto": false
+        },
+        {
+          "id": "sqli-round2",
+          "kind": "preset",
+          "cn": "SQLi 二轮聚焦复核（只读）",
+          "desc": "围绕已确认注入点复核权限、可写性、堆叠、文件读（只读）",
+          "file": "presets/sqli-round2.txt",
+          "skills": [
+            "sql_injection",
+            "sqlmap"
+          ],
+          "auto": false
+        },
+        {
+          "id": "convergence",
+          "kind": "preset",
+          "cn": "收敛与中文报告要求（自动附加）",
+          "desc": "防重复探测、换思路阈值、中文报告与字典路径适配；每次 AI 挖洞自动带上",
+          "file": "presets/convergence.txt",
+          "skills": [],
+          "auto": true
+        },
+        {
+          "id": "intranet",
+          "kind": "preset",
+          "cn": "内网横向渗透测试",
+          "desc": "授权内网的资产发现、域/工作组枚举、凭据获取与复用、传递哈希/票据、SMB/WMI/WinRM/SSH 横向移动、提权与域内推进、证据报告",
+          "file": "presets/intranet.txt",
+          "skills": [
+            "internal_network",
+            "nmap",
+            "httpx",
+            "weak_password_detection"
+          ],
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "扫描档位",
+      "items": [
+        {
+          "id": "deep",
+          "kind": "skill",
+          "cn": "deep",
+          "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+          "file": "SOOJOY_AI/scan_modes/deep.md",
+          "auto": false
+        },
+        {
+          "id": "diff",
+          "kind": "skill",
+          "cn": "diff",
+          "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+          "file": "SOOJOY_AI/scan_modes/diff.md",
+          "auto": false
+        },
+        {
+          "id": "quick",
+          "kind": "skill",
+          "cn": "quick",
+          "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+          "file": "SOOJOY_AI/scan_modes/quick.md",
+          "auto": false
+        },
+        {
+          "id": "standard",
+          "kind": "skill",
+          "cn": "standard",
+          "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+          "file": "SOOJOY_AI/scan_modes/standard.md",
+          "auto": false
+        }
+      ]
+    },
+    {
+      "group": "其他工具与内部流程",
+      "items": [
+        {
+          "id": "counterevidence",
+          "kind": "skill",
+          "cn": "证据充分性（内部）",
+          "desc": "判定什么算安全证据、什么不算，未决候选如何记录",
+          "file": "SOOJOY_AI/analysis/counterevidence.md",
+          "auto": false
+        },
+        {
+          "id": "fix_verification",
+          "kind": "skill",
+          "cn": "修复验证把关（内部）",
+          "desc": "上线前验证修复的把关顺序与淘汰条件",
+          "file": "SOOJOY_AI/analysis/fix_verification.md",
+          "auto": false
+        },
+        {
+          "id": "severity_calibration",
+          "kind": "skill",
+          "cn": "严重程度定级（内部）",
+          "desc": "什么问题够得上高/严重级别的定级标尺",
+          "file": "SOOJOY_AI/analysis/severity_calibration.md",
+          "auto": false
+        },
+        {
+          "id": "source_aware_discovery",
+          "kind": "skill",
+          "cn": "源码读取枚举（内部）",
+          "desc": "源码里哪些位置应作为独立候选、哪些兄弟目录证明不了问题",
+          "file": "SOOJOY_AI/analysis/source_aware_discovery.md",
+          "auto": false
+        },
+        {
+          "id": "aws",
+          "kind": "skill",
+          "cn": "AWS 云审计",
+          "desc": "IAM 误配、S3 暴露、元数据滥用、提权路径",
+          "file": "SOOJOY_AI/cloud/aws.md",
+          "auto": false
+        },
+        {
+          "id": "azure",
+          "kind": "skill",
+          "cn": "Azure 云审计",
+          "desc": "RBAC、PIM、条件访问、服务主体、托管身份、SAS/Key Vault",
+          "file": "SOOJOY_AI/cloud/azure.md",
+          "auto": false
+        },
+        {
+          "id": "gcp",
+          "kind": "skill",
+          "cn": "GCP 云审计",
+          "desc": "IAM 误配、公开存储桶、元数据滥用、服务账号提权",
+          "file": "SOOJOY_AI/cloud/gcp.md",
+          "auto": false
+        },
+        {
+          "id": "kubernetes",
+          "kind": "skill",
+          "cn": "Kubernetes 审计",
+          "desc": "RBAC、API 暴露、容器逃逸、网络策略、密钥与供应链",
+          "file": "SOOJOY_AI/cloud/kubernetes.md",
+          "auto": false
+        },
+        {
+          "id": "root_agent",
+          "kind": "skill",
+          "cn": "子 agent 编排（内部）",
+          "desc": "SOOJOY.AI 内部编排层，协调各专项子 agent，通常不手选",
+          "file": "SOOJOY_AI/coordination/root_agent.md",
+          "auto": false
+        },
+        {
+          "id": "source_aware_whitebox",
+          "kind": "skill",
+          "cn": "白盒协同（内部）",
+          "desc": "源码静态分诊 + 动态验证的协同流程，通常不手选",
+          "file": "SOOJOY_AI/coordination/source_aware_whitebox.md",
+          "auto": false
+        },
+        {
+          "id": "npx_confusion",
+          "kind": "skill",
+          "cn": "npx 包身份混淆",
+          "desc": "npx/npm exec/bunx 包与可执行身份混淆、自动拉取 runner 风险",
+          "file": "SOOJOY_AI/custom/npx_confusion.md",
+          "auto": false
+        },
+        {
+          "id": "source_aware_sast",
+          "kind": "skill",
+          "cn": "源码感知 SAST",
+          "desc": "opengrep/ast-grep/gitleaks/trivy fs 源码静态检查",
+          "file": "SOOJOY_AI/custom/source_aware_sast.md",
+          "auto": false
+        },
+        {
+          "id": "agent_browser",
+          "kind": "skill",
+          "cn": "无头浏览器工具",
+          "desc": "agent-browser 无头 Chrome，快照-反射、点击填写、截图、多标签会话",
+          "file": "SOOJOY_AI/tooling/agent_browser.md",
+          "auto": false
+        },
+        {
+          "id": "hurl",
+          "kind": "skill",
+          "cn": "HTTP 回归断言",
+          "desc": "可复现的多步 HTTP 链路与响应断言，漏洞/修复回归用例",
+          "file": "SOOJOY_AI/tooling/hurl.md",
+          "auto": false
+        },
+        {
+          "id": "hypothesis",
+          "kind": "skill",
+          "cn": "差分/性质测试",
+          "desc": "对解析器、规范化器、序列化器等纯函数做本地差分测试",
+          "file": "SOOJOY_AI/tooling/hypothesis.md",
+          "auto": false
+        },
+        {
+          "id": "opengrep",
+          "kind": "skill",
+          "cn": "代码规则匹配",
+          "desc": "离线规则匹配、污点模式、范围化规则选择",
+          "file": "SOOJOY_AI/tooling/opengrep.md",
+          "auto": false
+        },
+        {
+          "id": "python",
+          "kind": "skill",
+          "cn": "沙箱 Python 执行",
+          "desc": "在 SDK 沙箱内跑 Python，可用内置代理模块做自动化",
+          "file": "SOOJOY_AI/tooling/python.md",
+          "auto": false
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "asset_discovery",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "被动资产发现",
+      "desc": "证书透明、TLS SAN、被动 DNS、ASN/IP 枚举，找子域之外的攻击面",
+      "file": "SOOJOY_AI/reconnaissance/asset_discovery.md",
+      "auto": false
+    },
+    {
+      "id": "infrastructure_lifecycle",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "失陷/漂移资产排查",
+      "desc": "排查弃用或归属漂移的域名、邮件、更新系统、包、脚本、代理等资产",
+      "file": "SOOJOY_AI/reconnaissance/infrastructure_lifecycle.md",
+      "auto": false
+    },
+    {
+      "id": "internal_network",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "内网渗透",
+      "desc": "内网主机服务发现、AD、文件共享、管理接口、横向信任与网段边界",
+      "file": "SOOJOY_AI/reconnaissance/internal_network.md",
+      "auto": false
+    },
+    {
+      "id": "httpx",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "存活/指纹探测",
+      "desc": "探测存活、端口、标题、指纹等 HTTP 指纹信息",
+      "file": "SOOJOY_AI/tooling/httpx.md",
+      "auto": false
+    },
+    {
+      "id": "katana",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "站点爬虫",
+      "desc": "抓取页面、JS、已知文件，控制深度与并发",
+      "file": "SOOJOY_AI/tooling/katana.md",
+      "auto": false
+    },
+    {
+      "id": "naabu",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "端口扫描",
+      "desc": "轻量端口扫描，带限速与验证",
+      "file": "SOOJOY_AI/tooling/naabu.md",
+      "auto": false
+    },
+    {
+      "id": "nmap",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "Nmap 端口/服务探测",
+      "desc": "两遍式端口与服务识别，沙箱内限速边界扫描",
+      "file": "SOOJOY_AI/tooling/nmap.md",
+      "auto": false
+    },
+    {
+      "id": "nuclei",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "Nuclei 模板扫描",
+      "desc": "按模板批量扫 CVE、默认页、错误配置与已知暴露面",
+      "file": "SOOJOY_AI/tooling/nuclei.md",
+      "auto": false
+    },
+    {
+      "id": "subfinder",
+      "kind": "skill",
+      "group": "侦察扫描",
+      "cn": "子域枚举",
+      "desc": "被动方式枚举子域名，便于汇总站点资产",
+      "file": "SOOJOY_AI/tooling/subfinder.md",
+      "auto": false
+    },
+    {
+      "id": "ffuf",
+      "kind": "skill",
+      "group": "爆破枚举",
+      "cn": "目录/参数爆破",
+      "desc": "字典 fuzz 目录、文件、参数，带匹配与过滤策略",
+      "file": "SOOJOY_AI/tooling/ffuf.md",
+      "auto": false
+    },
+    {
+      "id": "sqlmap",
+      "kind": "skill",
+      "group": "爆破枚举",
+      "cn": "sqlmap 注入工具",
+      "desc": "SQL 注入自动化探测与枚举，非交互执行",
+      "file": "SOOJOY_AI/tooling/sqlmap.md",
+      "auto": false
+    },
+    {
+      "id": "weak_password_detection",
+      "kind": "skill",
+      "group": "爆破枚举",
+      "cn": "弱口令/凭证爆破",
+      "desc": "弱口令、凭证填充、爆破，用常见口令与系统生成口令尝试登录",
+      "file": "SOOJOY_AI/vulnerabilities/weak_password_detection.md",
+      "auto": false
+    },
+    {
+      "id": "agentic_system_security",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "AI Agent/MCP 系统安全",
+      "desc": "Agent 与 MCP 工具生态：越权、工具滥用、跨租户隔离、供应链",
+      "file": "SOOJOY_AI/vulnerabilities/agentic_system_security.md",
+      "auto": false
+    },
+    {
+      "id": "argument_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "参数/命令注入",
+      "desc": "argv 构造、CLI 解析、选项走私、配置文件解析导致的参数注入",
+      "file": "SOOJOY_AI/vulnerabilities/argument_injection.md",
+      "auto": false
+    },
+    {
+      "id": "authentication_jwt",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "认证/JWT/OIDC",
+      "desc": "令牌伪造、算法混淆、声明篡改",
+      "file": "SOOJOY_AI/vulnerabilities/authentication_jwt.md",
+      "auto": false
+    },
+    {
+      "id": "broken_function_level_authorization",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "功能级授权越权（BFLA）",
+      "desc": "动作/管理功能级授权失效，越权调用接口与操作",
+      "file": "SOOJOY_AI/vulnerabilities/broken_function_level_authorization.md",
+      "auto": false
+    },
+    {
+      "id": "browser_security",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "浏览器内部安全",
+      "desc": "postMessage、XS-Leaks、Service Worker、Web Worker、CSP 与跨域状态机",
+      "file": "SOOJOY_AI/vulnerabilities/browser_security.md",
+      "auto": false
+    },
+    {
+      "id": "business_logic",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "业务逻辑缺陷",
+      "desc": "流程绕过、状态篡改、违反业务不变量",
+      "file": "SOOJOY_AI/vulnerabilities/business_logic.md",
+      "auto": false
+    },
+    {
+      "id": "csrf",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "跨站请求伪造（CSRF）",
+      "desc": "令牌绕过、SameSite、CORS 误配、状态变更请求滥用",
+      "file": "SOOJOY_AI/vulnerabilities/csrf.md",
+      "auto": false
+    },
+    {
+      "id": "header_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "HTTP 头注入",
+      "desc": "CRLF/响应拆分、缓存投毒、Host 混淆、Cookie 固定",
+      "file": "SOOJOY_AI/vulnerabilities/header_injection.md",
+      "auto": false
+    },
+    {
+      "id": "http_request_smuggling",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "HTTP 请求走私",
+      "desc": "CL.TE/TE.CL/H2.CL/H2.TE 与 HTTP/2  desync",
+      "file": "SOOJOY_AI/vulnerabilities/http_request_smuggling.md",
+      "auto": false
+    },
+    {
+      "id": "idor",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "越权访问（IDOR/BOLA）",
+      "desc": "对象级授权失效，跨账号读取或改动他人数据",
+      "file": "SOOJOY_AI/vulnerabilities/idor.md",
+      "auto": false
+    },
+    {
+      "id": "information_disclosure",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "信息泄露",
+      "desc": "报错信息、调试端点、元数据、源码外泄",
+      "file": "SOOJOY_AI/vulnerabilities/information_disclosure.md",
+      "auto": false
+    },
+    {
+      "id": "insecure_deserialization",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "不安全反序列化",
+      "desc": "Java/Python/PHP/.NET/Ruby/Node 反序列化 gadget 链与类型混淆",
+      "file": "SOOJOY_AI/vulnerabilities/insecure_deserialization.md",
+      "auto": false
+    },
+    {
+      "id": "insecure_file_uploads",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "不安全文件上传",
+      "desc": "扩展名/内容类型绕过、文件名遍历导致上传 webshell",
+      "file": "SOOJOY_AI/vulnerabilities/insecure_file_uploads.md",
+      "auto": false
+    },
+    {
+      "id": "llm_prompt_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "LLM 提示注入",
+      "desc": "OWASP LLM01：直接/间接注入、越狱、指令走私、下游影响",
+      "file": "SOOJOY_AI/vulnerabilities/llm_prompt_injection.md",
+      "auto": false
+    },
+    {
+      "id": "mass_assignment",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "批量赋值",
+      "desc": "API 参数未授权字段绑定与提权",
+      "file": "SOOJOY_AI/vulnerabilities/mass_assignment.md",
+      "auto": false
+    },
+    {
+      "id": "nosql_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "NoSQL 注入",
+      "desc": "MongoDB 操作符、认证绕过、盲注提取，及 Redis/Dynamo/ES/Neo4j 面",
+      "file": "SOOJOY_AI/vulnerabilities/nosql_injection.md",
+      "auto": false
+    },
+    {
+      "id": "open_redirect",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "开放重定向",
+      "desc": "钓鱼跳转、OAuth 令牌窃取、白名单绕过",
+      "file": "SOOJOY_AI/vulnerabilities/open_redirect.md",
+      "auto": false
+    },
+    {
+      "id": "path_traversal_lfi_rfi",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "路径遍历/文件包含",
+      "desc": "目录穿越读取文件、LFI/RFI 到代码执行",
+      "file": "SOOJOY_AI/vulnerabilities/path_traversal_lfi_rfi.md",
+      "auto": false
+    },
+    {
+      "id": "prototype_pollution",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "原型链污染",
+      "desc": "JS 对象合并污染、Node RCE 链与过滤绕过",
+      "file": "SOOJOY_AI/vulnerabilities/prototype_pollution.md",
+      "auto": false
+    },
+    {
+      "id": "query_language_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "查询语言注入",
+      "desc": "JSONPath/JMESPath/OData/LDAP/Cypher/XPath 等查询表达式注入",
+      "file": "SOOJOY_AI/vulnerabilities/query_language_injection.md",
+      "auto": false
+    },
+    {
+      "id": "race_conditions",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "竞态条件",
+      "desc": "TOCTOU、双花、并发状态篡改",
+      "file": "SOOJOY_AI/vulnerabilities/race_conditions.md",
+      "auto": false
+    },
+    {
+      "id": "rce",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "远程命令执行（RCE）",
+      "desc": "命令注入、反序列化、模板注入、代码求值导致的远程执行",
+      "file": "SOOJOY_AI/vulnerabilities/rce.md",
+      "auto": false
+    },
+    {
+      "id": "semantic_confusion",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "跨组件语义混淆",
+      "desc": "解析差异、规范化不匹配、身份漂移、字段重载、内部跳转不一致",
+      "file": "SOOJOY_AI/vulnerabilities/semantic_confusion.md",
+      "auto": false
+    },
+    {
+      "id": "sql_injection",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "SQL 注入",
+      "desc": "联合查询、盲注、报错注入、ORM 绕过等",
+      "file": "SOOJOY_AI/vulnerabilities/sql_injection.md",
+      "auto": false
+    },
+    {
+      "id": "ssrf",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "服务端请求伪造（SSRF）",
+      "desc": "访问云元数据、探测内网服务、协议走私",
+      "file": "SOOJOY_AI/vulnerabilities/ssrf.md",
+      "auto": false
+    },
+    {
+      "id": "ssti",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "服务端模板注入（SSTI）",
+      "desc": "Jinja/Velocity/Freemarker/Thymeleaf/Twig 等引擎识别、沙箱逃逸与 RCE 链",
+      "file": "SOOJOY_AI/vulnerabilities/ssti.md",
+      "auto": false
+    },
+    {
+      "id": "subdomain_takeover",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "子域接管",
+      "desc": "悬空 DNS 记录与未认领云资源导致的子域接管",
+      "file": "SOOJOY_AI/vulnerabilities/subdomain_takeover.md",
+      "auto": false
+    },
+    {
+      "id": "xss",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "跨站脚本（XSS）",
+      "desc": "反射型、存储型、DOM 型及规范化绕过的 HTML/脚本注入",
+      "file": "SOOJOY_AI/vulnerabilities/xss.md",
+      "auto": false
+    },
+    {
+      "id": "xxe",
+      "kind": "skill",
+      "group": "漏洞测试",
+      "cn": "XML 外部实体（XXE）",
+      "desc": "外部实体导致文件泄露与 XML 解析器 SSRF",
+      "file": "SOOJOY_AI/vulnerabilities/xxe.md",
+      "auto": false
+    },
+    {
+      "id": "api_spec_testing",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "API 规格驱动测试",
+      "desc": "按 OpenAPI/Swagger/Postman 清单逐个端点测授权、注入、逻辑",
+      "file": "SOOJOY_AI/custom/api_spec_testing.md",
+      "auto": false
+    },
+    {
+      "id": "dependency_cve_scanning",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "供应链 CVE 扫描",
+      "desc": "扫 lockfile 已知依赖漏洞，生成依赖漏洞报告（无需动态 PoC）",
+      "file": "SOOJOY_AI/custom/dependency_cve_scanning.md",
+      "auto": false
+    },
+    {
+      "id": "django",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Django 应用安全",
+      "desc": "ORM 注入、中间件、认证会话、模板问题",
+      "file": "SOOJOY_AI/frameworks/django.md",
+      "auto": false
+    },
+    {
+      "id": "fastapi",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "FastAPI 应用安全",
+      "desc": "ASGI、依赖注入与 API 漏洞",
+      "file": "SOOJOY_AI/frameworks/fastapi.md",
+      "auto": false
+    },
+    {
+      "id": "nestjs",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "NestJS 应用安全",
+      "desc": "守卫、管道、装饰器、模块边界、多传输认证",
+      "file": "SOOJOY_AI/frameworks/nestjs.md",
+      "auto": false
+    },
+    {
+      "id": "nextjs",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Next.js 应用安全",
+      "desc": "App Router、Server Actions、RSC、Edge Runtime 漏洞",
+      "file": "SOOJOY_AI/frameworks/nextjs.md",
+      "auto": false
+    },
+    {
+      "id": "springboot",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Spring Boot 安全",
+      "desc": "MVC/WebFlux、Security、Actuator、Jackson、SpEL、序列化等",
+      "file": "SOOJOY_AI/frameworks/springboot.md",
+      "auto": false
+    },
+    {
+      "id": "graphql",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "GraphQL 安全",
+      "desc": "内省、解析器注入、批量攻击、授权绕过",
+      "file": "SOOJOY_AI/protocols/graphql.md",
+      "auto": false
+    },
+    {
+      "id": "oauth",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "OAuth/OIDC 安全",
+      "desc": "跳转篡改、令牌泄露、PKCE 绕过、客户端误配",
+      "file": "SOOJOY_AI/protocols/oauth.md",
+      "auto": false
+    },
+    {
+      "id": "active_directory",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Active Directory",
+      "desc": "Kerberos Roasting、委派、AD CS、NTLM 中继、DACL、凭据转储",
+      "file": "SOOJOY_AI/technologies/active_directory.md",
+      "auto": false
+    },
+    {
+      "id": "auth0",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Auth0 租户安全",
+      "desc": "规则/动作误配、范围提升、MFA 绕过、跨应用令牌混淆",
+      "file": "SOOJOY_AI/technologies/auth0.md",
+      "auto": false
+    },
+    {
+      "id": "electron_desktop_apps",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Electron 桌面应用",
+      "desc": "渲染/preload/IPC/主进程边界、自定义协议、存储与更新信任",
+      "file": "SOOJOY_AI/technologies/electron_desktop_apps.md",
+      "auto": false
+    },
+    {
+      "id": "firebase",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Firebase 安全",
+      "desc": "Firestore/Storage Rules、Realtime、Auth、Functions 客户端信任",
+      "file": "SOOJOY_AI/technologies/firebase.md",
+      "auto": false
+    },
+    {
+      "id": "grafana_prometheus",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Grafana/Prometheus",
+      "desc": "可观测性暴露面导致的 SSRF、凭据窃取、RCE、内网横向",
+      "file": "SOOJOY_AI/technologies/grafana_prometheus.md",
+      "auto": false
+    },
+    {
+      "id": "llm_applications",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "LLM 应用全链路",
+      "desc": "RAG/嵌入/Agent/模型服务，覆盖 OWASP LLM01-10 全项",
+      "file": "SOOJOY_AI/technologies/llm_applications.md",
+      "auto": false
+    },
+    {
+      "id": "supabase",
+      "kind": "skill",
+      "group": "框架与技术栈",
+      "cn": "Supabase 安全",
+      "desc": "RLS、PostgREST、Edge Functions、服务密钥暴露",
+      "file": "SOOJOY_AI/technologies/supabase.md",
+      "auto": false
+    },
+    {
+      "id": "brute-01",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "Web 登录表单爆破（ffuf）",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-01.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-02",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "API / Token 认证爆破",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-02.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-03",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "GraphQL 登录批量爆破",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-03.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-04",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "网络服务爆破（SSH / FTP / Telnet / SMB / RDP）",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-04.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-05",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "数据库服务弱口令",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-05.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-06",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "默认与厂商凭据检测",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-06.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-07",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "用户名枚举",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-07.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-08",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "密码喷洒（单口令对多用户，防锁定）",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-08.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-09",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "凭据填充（Credential Stuffing）",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-09.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-10",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "多步认证绕过",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-10.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-11",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "可预测 / 系统生成口令",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-11.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "brute-12",
+      "kind": "brute",
+      "group": "弱口令爆破（12 项）",
+      "cn": "口令策略与弱随机评审（分析为主，不铺大字典）",
+      "desc": "SOOJOY.AI 弱口令专项打法（含字典路径与收口规则），执行时自动加载 weak_password_detection 技能",
+      "file": "presets/brute-12.txt",
+      "skills": [
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "sqli",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "SQL 注入定向（SQLi＋sqlmap）",
+      "desc": "遍历入参/编码层/报错/布尔/时间/联合注入，确认后 sqlmap 只读枚举",
+      "file": "presets/sqli.txt",
+      "skills": [
+        "sql_injection",
+        "sqlmap"
+      ],
+      "auto": false
+    },
+    {
+      "id": "sqli-round2",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "SQLi 二轮聚焦复核（只读）",
+      "desc": "围绕已确认注入点复核权限、可写性、堆叠、文件读（只读）",
+      "file": "presets/sqli-round2.txt",
+      "skills": [
+        "sql_injection",
+        "sqlmap"
+      ],
+      "auto": false
+    },
+    {
+      "id": "convergence",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "收敛与中文报告要求（自动附加）",
+      "desc": "防重复探测、换思路阈值、中文报告与字典路径适配；每次 AI 挖洞自动带上",
+      "file": "presets/convergence.txt",
+      "skills": [],
+      "auto": true
+    },
+    {
+      "id": "intranet",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "内网横向渗透测试",
+      "desc": "授权内网的资产发现、域/工作组枚举、凭据获取与复用、传递哈希/票据、SMB/WMI/WinRM/SSH 横向移动、提权与域内推进、证据报告",
+      "file": "presets/intranet.txt",
+      "skills": [
+        "internal_network",
+        "nmap",
+        "httpx",
+        "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "deep",
+      "kind": "skill",
+      "group": "扫描档位",
+      "cn": "deep",
+      "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+      "file": "SOOJOY_AI/scan_modes/deep.md",
+      "auto": false
+    },
+    {
+      "id": "diff",
+      "kind": "skill",
+      "group": "扫描档位",
+      "cn": "diff",
+      "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+      "file": "SOOJOY_AI/scan_modes/diff.md",
+      "auto": false
+    },
+    {
+      "id": "quick",
+      "kind": "skill",
+      "group": "扫描档位",
+      "cn": "quick",
+      "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+      "file": "SOOJOY_AI/scan_modes/quick.md",
+      "auto": false
+    },
+    {
+      "id": "standard",
+      "kind": "skill",
+      "group": "扫描档位",
+      "cn": "standard",
+      "desc": "SOOJOY.AI 内置技能（未在中文目录中登记，可由 AI 按需 read_skill 加载）",
+      "file": "SOOJOY_AI/scan_modes/standard.md",
+      "auto": false
+    },
+    {
+      "id": "counterevidence",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "证据充分性（内部）",
+      "desc": "判定什么算安全证据、什么不算，未决候选如何记录",
+      "file": "SOOJOY_AI/analysis/counterevidence.md",
+      "auto": false
+    },
+    {
+      "id": "fix_verification",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "修复验证把关（内部）",
+      "desc": "上线前验证修复的把关顺序与淘汰条件",
+      "file": "SOOJOY_AI/analysis/fix_verification.md",
+      "auto": false
+    },
+    {
+      "id": "severity_calibration",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "严重程度定级（内部）",
+      "desc": "什么问题够得上高/严重级别的定级标尺",
+      "file": "SOOJOY_AI/analysis/severity_calibration.md",
+      "auto": false
+    },
+    {
+      "id": "source_aware_discovery",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "源码读取枚举（内部）",
+      "desc": "源码里哪些位置应作为独立候选、哪些兄弟目录证明不了问题",
+      "file": "SOOJOY_AI/analysis/source_aware_discovery.md",
+      "auto": false
+    },
+    {
+      "id": "aws",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "AWS 云审计",
+      "desc": "IAM 误配、S3 暴露、元数据滥用、提权路径",
+      "file": "SOOJOY_AI/cloud/aws.md",
+      "auto": false
+    },
+    {
+      "id": "azure",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "Azure 云审计",
+      "desc": "RBAC、PIM、条件访问、服务主体、托管身份、SAS/Key Vault",
+      "file": "SOOJOY_AI/cloud/azure.md",
+      "auto": false
+    },
+    {
+      "id": "gcp",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "GCP 云审计",
+      "desc": "IAM 误配、公开存储桶、元数据滥用、服务账号提权",
+      "file": "SOOJOY_AI/cloud/gcp.md",
+      "auto": false
+    },
+    {
+      "id": "kubernetes",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "Kubernetes 审计",
+      "desc": "RBAC、API 暴露、容器逃逸、网络策略、密钥与供应链",
+      "file": "SOOJOY_AI/cloud/kubernetes.md",
+      "auto": false
+    },
+    {
+      "id": "root_agent",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "子 agent 编排（内部）",
+      "desc": "SOOJOY.AI 内部编排层，协调各专项子 agent，通常不手选",
+      "file": "SOOJOY_AI/coordination/root_agent.md",
+      "auto": false
+    },
+    {
+      "id": "source_aware_whitebox",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "白盒协同（内部）",
+      "desc": "源码静态分诊 + 动态验证的协同流程，通常不手选",
+      "file": "SOOJOY_AI/coordination/source_aware_whitebox.md",
+      "auto": false
+    },
+    {
+      "id": "npx_confusion",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "npx 包身份混淆",
+      "desc": "npx/npm exec/bunx 包与可执行身份混淆、自动拉取 runner 风险",
+      "file": "SOOJOY_AI/custom/npx_confusion.md",
+      "auto": false
+    },
+    {
+      "id": "source_aware_sast",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "源码感知 SAST",
+      "desc": "opengrep/ast-grep/gitleaks/trivy fs 源码静态检查",
+      "file": "SOOJOY_AI/custom/source_aware_sast.md",
+      "auto": false
+    },
+    {
+      "id": "agent_browser",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "无头浏览器工具",
+      "desc": "agent-browser 无头 Chrome，快照-反射、点击填写、截图、多标签会话",
+      "file": "SOOJOY_AI/tooling/agent_browser.md",
+      "auto": false
+    },
+    {
+      "id": "hurl",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "HTTP 回归断言",
+      "desc": "可复现的多步 HTTP 链路与响应断言，漏洞/修复回归用例",
+      "file": "SOOJOY_AI/tooling/hurl.md",
+      "auto": false
+    },
+    {
+      "id": "hypothesis",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "差分/性质测试",
+      "desc": "对解析器、规范化器、序列化器等纯函数做本地差分测试",
+      "file": "SOOJOY_AI/tooling/hypothesis.md",
+      "auto": false
+    },
+    {
+      "id": "opengrep",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "代码规则匹配",
+      "desc": "离线规则匹配、污点模式、范围化规则选择",
+      "file": "SOOJOY_AI/tooling/opengrep.md",
+      "auto": false
+    },
+    {
+      "id": "python",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "沙箱 Python 执行",
+      "desc": "在 SDK 沙箱内跑 Python，可用内置代理模块做自动化",
+      "file": "SOOJOY_AI/tooling/python.md",
+      "auto": false
+    }
+  ]
+}

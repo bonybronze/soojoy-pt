@@ -1,0 +1,23 @@
+var ASCII_FONT={S:[" ████","█    ","█    "," ███ ","    █","█   █"," ████"],
+O:[" ███ ","█   █","█   █","█   █","█   █","█   █"," ███ "],
+J:[" ████","    █","    █","    █","    █","█   █"," ███ "],
+Y:["█   █","█   █"," █ █ ","  █  ","  █  ","  █  ","  █  "],
+N:["█   █","██  █","█ █ █","█  ██","█   █","█   █","█   █"],
+E:["█████","█    ","███  ","█    ","███  ","█    ","█████"],
+T:["█████","  █  ","  █  ","  █  ","  █  ","  █  ","  █  "],
+".":["     ","     ","     ","     ","  █  ","  █  ","     "],
+" ":["     ","     ","     ","     ","     ","     ","     "]
+};function asciiFace(text){var rows=ASCII_FONT.S.length;var lines=[];for(var r=0;r<rows;r++)lines.push("");for(var i=0;i<text.length;i++){var g=ASCII_FONT[text.charAt(i)]||ASCII_FONT[" "];for(var y=0;y<rows;y++)lines[y]+=g[y]+(i===text.length-1?"":"  ");}return lines;}function asciiWidth(lines){var w=0;for(var i=0;i<lines.length;i++)if(lines[i].length>w)w=lines[i].length;return w;}function asciiPad(lines,w){return lines.map(function(l){while(l.length<w)l+=" ";return l;});}function glyphDepth(g,depth){var w=g[0].length,h=g.length,W=w+depth,H=h+depth,grid=[],x,y,k;for(y=0;y<H;y++){grid.push([]);for(x=0;x<W;x++)grid[y].push(" ");}for(y=0;y<h;y++){for(x=0;x<w;x++)if(g[y].charAt(x)==="█")grid[y][x]="█";}var bottom=-1,filledCols=[];for(x=0;x<w;x++){var any=false;for(y=0;y<h;y++)if(g[y].charAt(x)==="█"){any=true;if(y>bottom)bottom=y;}filledCols.push(any);}if(bottom<0)return grid.map(function(row){return row.join("").replace(/\s+$/,"");});for(x=0;x<w;x++){if(!filledCols[x])continue;for(k=1;k<=depth;k++){var ny=bottom+k,nx=x+k;if(grid[ny]&&grid[ny][nx]===" ")grid[ny][nx]=k===depth?"░":"▒";}}return grid.map(function(row){return row.join("").replace(/\s+$/,"");});}function asciiDepth(text,depth){var rows=[];var gw=ASCII_FONT.S[0].length+depth+2;for(var i=0;i<ASCII_FONT.S.length+depth;i++)rows.push("");for(var c=0;c<text.length;c++){var g=glyphDepth(ASCII_FONT[text.charAt(c)]||ASCII_FONT[" "],depth);for(var r=0;r<g.length;r++){var seg=g[r];while(seg.length<gw)seg+=" ";rows[r]+=seg;}}return rows;}function asciiItalic(face){return face.map(function(l,i){var s=Math.round((face.length-1-i)/2);return new Array(s+1).join(" ")+l;});}function asciiSwap(face,a,b){return face.map(function(l){return l.split(a).join(b).replace(/\s+$/,"");});}function asciiGlitch(face){return face.map(function(l){var s=Math.floor(Math.random()*3);var pre=new Array(s+1).join(" ");var body=l.split("").map(function(ch){if(ch!=="█")return ch;var r=Math.random();return r<0.08?"░":r<0.14?"▒":"█";}).join("");return pre+body;});}function asciiScan(face){return face.map(function(l,i){var d=i%2===0?"▓":"█";return l.split("█").join(d).replace(/\s+$/,"");});}function asciiFrame(face){var w=asciiWidth(face),pad=asciiPad(face,w);var top="+"+new Array(w+3).join("-")+"+";var body=pad.map(function(l){return"| "+l+" |";});return[top].concat(body,[top]);}function asciiMirror(face){var w=asciiWidth(face);var pad=asciiPad(face,w);var refl=pad.slice().reverse().map(function(l){return l.split("").map(function(ch){return ch==="█"?"░":" ";}).join("").replace(/\s+$/,"");});return pad.concat([""],refl);}var LOGO_STYLES=[
+{id:"block",cls:"",make:asciiFace.bind(null,"SOOJOY.NET")},
+{id:"fade",colors:["#8dfab9","#6ce8a4","#57d994","#46c687","#3bb47d","#319f72","#2b8b66"],make:asciiFace.bind(null,"SOOJOY.NET")},
+{id:"depth",cls:"",make:function(){return asciiDepth("SOOJOY.NET",2);}},
+{id:"italic",cls:"",make:function(){return asciiItalic(asciiFace("SOOJOY.NET"));}},
+{id:"hash",cls:"",make:function(){return asciiSwap(asciiFace("SOOJOY.NET"),"█","#");}},
+{id:"at",cls:"c-wt",make:function(){return asciiSwap(asciiFace("SOOJOY.NET"),"█","@");}},
+{id:"scan",cls:"",make:function(){return asciiScan(asciiFace("SOOJOY.NET"));}},
+{id:"glitch",cls:"c-pu",make:function(){return asciiGlitch(asciiFace("SOOJOY.NET"));}},
+{id:"framed",cls:"c-cy",make:function(){return asciiFrame(asciiFace("SOOJOY.NET"));}},
+{id:"mirror",cls:"",make:function(){return asciiMirror(asciiFace("SOOJOY.NET"));}},
+{id:"aurora",colors:["#7fe3ff","#8dd7ff","#a9c8ff","#c3a6ff","#d7a4f5","#e0b6ff","#f0d6ff"],make:asciiFace.bind(null,"SOOJOY.NET")},
+{id:"matrix",cls:"",animate:"matrix",make:function(){return asciiFace("SOOJOY.NET");}},
+{id:"type",cls:"c-cy",animate:"type",make:function(){return asciiFace("SOOJOY.NET");}},{id:"hand",img:true},{id:"hand2",img:true,src:"/blog/assets/logo-soojoy-www.png"},{id:"hand",img:true},{id:"hand2",img:true,src:"/blog/assets/logo-soojoy-www.png"},{id:"hand",img:true},{id:"hand2",img:true,src:"/blog/assets/logo-soojoy-www.png"}];

@@ -1,0 +1,19 @@
+# 本次聚焦：数据库服务弱口令
+
+只对数据库服务做默认/弱口令检查，不展开 Web、网络服务、API 方向。
+
+## 目标端口与脚本
+- MySQL 3306 `mysql-brute`、PostgreSQL 5432 `pgsql-brute`、MongoDB 27017 `mongodb-brute`、Redis 6379 `redis-brute`。
+- 先识别端口与服务版本，再选对应 brute 脚本；无专用脚本时用等价客户端脚本。
+
+## 打法
+```
+nmap -p 3306 --script mysql-brute \
+  --script-args userdb=/workspace/wordlists/users.txt,passdb=/workspace/wordlists/passwords-default.txt <目标>
+```
+- 优先默认凭据（如 postgres/postgres、sa/sa、root/空口令、redis 无密码），再高频口令。
+- 字典：`/workspace/wordlists/`；加脚本与主机超时兜底。
+
+## 验证与收口
+- 命中后实际连接，执行只读查询确认可访问范围（库/表/权限），不要写库或改数据。
+- 服务需白名单、绑定内网、认证被拒或被封时记录受阻并跳过。

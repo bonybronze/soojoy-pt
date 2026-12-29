@@ -1,0 +1,16 @@
+# 本次聚焦：GraphQL 登录批量爆破
+
+只针对 GraphQL 接口的登录 mutation 做凭据批量尝试，不展开其他弱口令方向。
+
+## 目标
+- 定位 GraphQL 端点（常见 `/graphql`），通过 introspection 或文档/JS 找到登录、认证相关 mutation。
+- 识别登录 mutation 的入参（用户名/邮箱、口令字段名）与返回结构。
+
+## 打法
+- 用数组/批量输入一次提交多组凭据，利用批量请求绕过单请求限流；按返回中的成功/失败字段逐组判定。
+- 字典：`/workspace/wordlists/users.txt`、`passwords-default.txt`、`passwords-common.txt`。
+- 先默认/高频口令；控制并发，遇到 429 或限制就降速。
+
+## 验证与收口
+- 命中后用返回的 token / cookie 调用后续受保护查询确认有效，记录账号与权限。
+- 接口无 introspection、无登录 mutation，或被 WAF 拦截时，记录受阻并跳过。

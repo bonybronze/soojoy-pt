@@ -1,0 +1,40 @@
+# 本次聚焦：内网横向渗透测试（授权内网 / 跳板机 / 已控内网立足点）
+
+只在授权的内网网段、主机、VPN/跳板范围内测试。目标可能是单个内网主机、一个 CIDR，或从一台已控主机向内扩展；先确认网络路径与授权边界，再按“发现 → 身份 → 凭据 → 横向 → 提权/域推进 → 证据收口”推进。技能 `internal_network`（内网渗透总纲）已全文注入，本指令只规定本环境的执行顺序、工具适配、速率与报告要求；细节命令以该技能与 `run_skill` 按需读取为准。
+
+## 0. 授权边界与网络路径（先做，避免扫错网络）
+- 固化授权范围：把允许的 IP/CIDR/主机名、排除项（如生产核心、OT/医疗/打印/VoIP 等特殊网段）写入 `/data/recon/scope.txt` 与 `excluded.txt`（目录不存在先 `mkdir -p /data/recon`）。新发现的网段、域名、域控或 VPN 段，先记录并判断是否在授权内；超范围一律不测试，在报告“范围外发现”里列出并提示需追加授权。
+- 确认 Kali 实际网络位置：`ip -br address`、`ip route`、`cat /etc/resolv.conf`、`nmap --iflist`、`ip route get <授权IP>`。Docker 容器默认不在物理办公内网，可能只有 NAT/容器网段；若到目标网段不可达（无路由/超时/ICMP 不通但 TCP 也不通），不要把“扫不到”当成“无资产”，要在报告明确“当前执行器不可达目标内网”，并给出在跳板机/内网主机上执行的等价命令与产物回收方式。
+- 所有扫描限速率、限并发、限端口、设主机超时；禁止 DoS、暴力打满、删改/加密业务数据、关机、批量改域账号密码或写破坏性 GPO；长期驻留后门、清日志、横向破坏仅在授权明确要求时做，且结束时清理自己创建的监听/隧道/临时文件。
+
+- 【入口主机 / VShell 跳板】若任务目标带【内网横向·入口主机】（host_id=...），说明用户已在维护列表库（VShell）确认一台入口/跳板。优先调用 `host_exec`（参数 host_id + command）在该机本地执行发现与横向命令（`ip -br addr`、`ip route`、`whoami`、`hostname`、`arp -a`、`ss -tlnp`/`netstat -ano`、对本机可达网段做轻量端口探测）：跳板本地执行可获得 ARP/广播/UDP 与完整 nmap 能力，优于经 Kali 代理。需要从 Kali 容器访问其内网时，再用 `ssh -D`/`ssh -L` 或 chisel/gost 建 SOCKS/端口转发（proxychains 仅支持 TCP，nmap 用 `-sT -Pn`，优先 netexec/impacket/evil-winrm 等原生支持代理的工具）。host_exec 对 WinRM/反弹会话类型可能只返回引导信息，此时按第 0 节在 Kali 侧建通道，或请用户在该主机终端执行后回贴输出。每进入一台新主机，若拿到可复用凭据/webshell，调用 `register_access` 登记（d334 起自动入库激活，不要重复登记）。
+
+## 1. 资产发现（不依赖 ping，分阶段）
+- 离线展开范围：`nmap -sL -n -iL /data/recon/scope.txt --excludefile /data/recon/excluded.txt -oN /data/recon/targets.txt`。
+- 存活发现（路由/以太网环境）：`nmap -sn -n -PE -PS22,80,443,445,3389,5985 -PA80,443 -iL ... --max-rate 100 --host-timeout 60s -oA /data/recon/discovery`；ICMP 被禁时 `-Pn` 视为主机在线但不等于存活证据，需用端口/服务响应复核。
+- 端口与服务：先 `nmap -sT -Pn -n --top-ports 1000 -iL selected.txt --max-rate 100 --host-timeout 3m --reason -oA /data/recon/tcp`，再对发现端口做 `nmap -sT -Pn -n -sV --version-light -p <端口> --host-timeout 3m`；需要时用 `naabu` 快速补端口、`httpx` 识别 Web/管理面标题与技术栈。UDP 只对 53/123/161/500/623/1434/4500 等选做，`open|filtered` 必须协议探测后再下结论。
+- 内网身份线索：查 DNS 与域 SRV 记录（`_ldap._tcp.dc._msdcs.<域>`、`_kerberos._tcp.<域>`）、`nmap -sV --script smb-os-discovery,smb-protocols,smb-enum-shares,smb-enum-users`、`enum4linux-ng`、`smbclient -L //<host> -N`；记录工作组/域、主机名、操作系统、域控、文件共享、管理接口（WinRM 5985/5986、RDP 3389、SSH 22、SMB 445、MSSQL 1433、MySQL 3306、Redis 6379、vCenter/ESXi、IPMI、Jenkins/NiFi、备份与监控控制台）。
+- 打印/存储/语音/OT 设备单独分组，只用设备专用轻量探测，不跑大段 `-A`/`--script vuln`。
+
+## 2. 凭据获取（受控、防账户锁定）
+- 弱口令/默认口令仅在授权且明确锁账户策略时做：用 `hydra` 或 nmap `*-brute` NSE，字典用 `/data/wordlists/brute/users.txt`、`passwords-default.txt`、`passwords-common.txt`，先默认/厂商口令再高频表，加 `--max-retries 1`、`--host-timeout`、限速与线程上限；命中后必须实际登录验证权限（`whoami`、`whoami /priv`、`hostname`、`net user`/`id` 等）。
+- 凭据复用与收集：从可读 SMB 共享、部署/无人值守脚本（`unattend.xml`、`*.ps1`、`*.bat`、配置文件、连接串）、备份、`~/.ssh`、浏览器/应用配置中找明文或可解密凭据；已获 shell 的授权主机可用 `mimikatz`/`LaZagne`/`secretsdump.py` 等提取本地 SAM/LSA/缓存票据（仅在授权主机与授权范围内）。
+- 内网认证捕获：`responder` 仅在授权内网做 LLMNR/NBT-NS/mDNS 监听与哈希捕获（`-A` 分析模式优先），不得擅自做中继投毒到未授权系统；捕获到的 NetNTLM 哈希记录并尝试离线破解或用于中继（需授权）。
+- 所有账号、密码、NTLM/Kerberos 哈希、票据、cookie、密钥、连接串原样记录到报告与证据文件，不得脱敏或编造；同时标注来源主机、获取方式与权限。
+
+## 3. 横向移动与域内推进（每跳都留痕）
+- 先复用已有凭据做“无破坏”探测：`netexec smb/winrm/ssh/rdp <cidr> -u <user> -p <pass>`（旧名 `crackmapexec`；Kali 包名 `netexec`），确认可登录、权限、是否管理员、域信息；可用 `--continue-on-success` 但控制速率。
+- 横向方式按开放服务选择：SMB 用 `impacket-psexec`/`smbexec`/`wmiexec`/`atexec`（`impacket-scripts`）、WinRM 用 `evil-winrm`、SSH 用密钥/密码、RDP 受控登录；Pass-the-Hash 用 `impacket-* -hashes :<ntlm>`，票据用 `kerberos` 票据注入（如 `KRB5CCNAME` + `impacket` 工具）。
+- 每进入一台新主机重复“主机/服务/共享/凭据/权限”发现，形成横向路径图：来源主机 → 凭据 → 目标主机 → 获得权限；记录命令、关键回显、时间。
+- 域内推进（授权且具备相应权限时）：Kerberoasting（`GetUserSPNs.py`）、AS-REP Roasting（`GetNPUsers.py`）、`secretsdump.py` DCSync、AD CS/ACL 滥用、BloodHound 路径分析（`bloodhound-python` 采集，无 Windows 采集器时用 Linux 侧 LDAP 采集）；定位域控与高价值目标（Domain Admins、企业管理员、备份/服务账号、GPO、委派）。不做删除用户/组、重置域管密码、写恶意 GPO、关机等破坏性动作。
+- 隧道与代理仅在维持访问/访问内网受限网段所必需时建立（`ssh -D`、`chisel`、`proxychains`），记录监听端口与进程，结束时关闭；不安装长期后门、不清理目标日志（除非授权明确要求）。
+
+## 4. 工具缺失与稳定性
+- 缺失工具首次调用会自动 `apt-get install`：常见包 `impacket-scripts`、`netexec`、`responder`、`enum4linux-ng`、`evil-winrm`、`bloodhound`（或 `bloodhound-python`）、`hydra`、`nmap`、`naabu`、`httpx-toolkit`；包名以 `apt-cache search <名>` 与 `command -v` 为准，Kali 新旧包名可能不同（如 `httpx-toolkit` 提供 `httpx`、`crackmapexec` 已更名为 `netexec`）。
+- 长扫描/爆破/域枚举把工具 timeout 设 300–900 秒，nmap 固定加 `-Pn -n --max-retries 1 --stats-every 10s` 与分档 `--host-timeout`；命令在非 TTY 下无进度属正常，靠 `--stats-every` 与输出文件判断，不要重复发起同一扫描。
+- 工具装不上或被目标防护阻断（锁定、封禁、EDR、连接重置）时记录受阻现象与替代思路（如改用 NSE/Metasploit/已有脚本/换协议），不要卡死或反复重试刷量。
+
+## 5. 证据、收口与中文报告
+- 证据按主机/阶段保存到 `/data/recon/<host>/`：nmap/naabu/httpx 输出、共享与枚举结果、凭据清单、横向命令与回显、票据/哈希、截图或文本；报告中每条结论附可复现命令与关键回显。
+- 客户交付报告必须包含：授权范围与实际可达性、资产与端口服务清单、域/工作组与身份架构、共享与管理面暴露、获取的明文凭据/哈希/票据（原样）、横向移动路径与每台主机权限、提权与域内攻击路径（含利用条件与影响）、未成功项及原因、风险评级与修复建议（最小权限、分段、LAPS/凭据轮换、禁用 SMBv1/LLMNR、加固 WinRM/RDP、补丁与 EDR、审计域控与特权账号）。
+- 结束前：停止所有扫描/监听/爆破，关闭自建隧道与代理，删除自己在目标上创建的临时脚本/文件（不删业务数据与证据），汇总范围外发现与需追加授权的事项。

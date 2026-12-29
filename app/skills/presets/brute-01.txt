@@ -1,0 +1,19 @@
+# 本次聚焦：Web 登录表单爆破（ffuf）
+
+只做 Web 登录表单 / 管理后台的用户名+口令爆破，不展开 API Token、服务端口、数据库等其他方向。
+
+## 目标
+- 识别登录入口：`/login`、`/signin`、`/auth`、`/authenticate`、`/api/login`；管理后台 `/admin`、`/administrator`、`/manage`、`/console`、`/cpanel`。
+- 识别认证方式：表单 POST（username/password 字段）、Basic Auth、JSON body、多步认证。
+
+## 打法
+- 用 ffuf 对登录口做用户+口令爆破：
+  `ffuf -w /workspace/wordlists/users.txt:USER -w /workspace/wordlists/passwords-default.txt:PASS -u <登录URL> -X POST -d "username=USER&password=PASS" -fr "<失败回显>"`
+- JSON body 用 `-H "Content-Type: application/json"` + JSON `-d`；需要自定义 header 时用 `-H`。
+- 先默认/厂商口令表（passwords-default.txt），命中不到再用高频表（passwords-common.txt）；不要搬入离线超大字典。
+- 用响应状态码、长度、关键词区分成功与失败；注意 CSRF token 需动态提取。
+
+## 验证与收口
+- 命中后必须用返回的 cookie / session / token 再次访问受保护页面确认真的登录成功，并记录权限等级。
+- 遇到验证码、WAF、429 限流、账户锁定就记录受阻情况，降速或跳过，不要硬绕。
+- 本项不做服务端口与数据库爆破；发现的其他方向记录到报告即可。

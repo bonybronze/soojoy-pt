@@ -1,0 +1,68 @@
+name: soojoy-pt
+
+services:
+  kali:
+    build:
+      context: .
+      dockerfile: kali/Dockerfile
+      args:
+        APT_MIRROR: ${APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/kali}
+    image: soojoy-pt-kali:latest
+    container_name: soojoy-pt-kali
+    hostname: kali
+    entrypoint: ["/bin/bash","-c"]
+    command:
+      - "chmod 600 /etc/ssh/ssh_host_*_key 2>/dev/null || true; chown root:root /etc/ssh/ssh_host_*_key 2>/dev/null || true; exec /usr/local/bin/entrypoint-kali.sh"
+    environment:
+      KALI_PASSWORD: ${KALI_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - ${DATA_VOLUME:-pt-data}:/data
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - ptnet
+    restart: unless-stopped
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/22'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: orchestrator/Dockerfile
+    image: soojoy-pt-orch:latest
+    container_name: soojoy-pt-orch
+    depends_on:
+      kali:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      KALI_HOST: kali
+      KALI_PORT: "22"
+      KALI_USER: root
+      DATA_DIR: /data
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-12160}:12161"
+    volumes:
+      - ${DATA_VOLUME:-pt-data}:/data
+      - /etc/localtime:/etc/localtime:ro
+      - ./app:/app/app
+    networks:
+      - ptnet
+    restart: unless-stopped
+
+networks:
+  ptnet:
+    driver: bridge
+
+volumes:
+  pt-data:
+    name: soojoy-pt-data

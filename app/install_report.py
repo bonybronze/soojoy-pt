@@ -1,0 +1,214 @@
+"""客户安装统计心跳（d336）。
+
+- 首次启动生成持久 install_id（存数据卷 /data/install.json），之后每小时上报一次；
+- 版本发生变化时额外上报 upgrade 事件；
+- 只采集最小统计字段：安装ID、版本、UI 模式、客户名、主机名、系统、架构、时间；
+  绝不包含密码、API Key、扫描目标、报告内容或邮件内容；
+- 上报失败静默（仅记日志），不影响控制台任何功能；可用环境变量
+  PT_INSTALL_REPORT=0 完全关闭（私有化部署），PT_INSTALL_URL 可指向自建接收端。
+
+实现沿用 feedback.py 的 urllib 同步请求 + 独立守护线程（与 updater 策略轮询一致），
+避免阻塞 FastAPI 事件循环。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import platform
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from . import updater
+from .runtime_settings import DATA_DIR, runtime
+
+logger = logging.getLogger("soojoy-pt.install")
+
+DEFAULT_URL = "https://www.soojoy.net/pentest/feedback/install.php"
+INGEST_KEY = "HonaH3-CxTfn-NMOO16RjA6G3gSXU7G_"
+TIMEOUT = 10
+FIRST_DELAY = int(os.environ.get("PT_INSTALL_FIRST_DELAY", "20"))
+INTERVAL = int(os.environ.get("PT_INSTALL_INTERVAL", "3600"))
+
+STATE_PATH: Path = DATA_DIR / "install.json"
+
+
+def _endpoint() -> str:
+    return (os.environ.get("PT_INSTALL_URL") or DEFAULT_URL).strip() or DEFAULT_URL
+
+
+def _enabled() -> bool:
+    return os.environ.get("PT_INSTALL_REPORT", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _clean(value, max_len: int) -> str:
+    text = str(value if value is not None else "")
+    text = "".join(ch for ch in text if ord(ch) >= 32 and ch != "\x7f").strip()
+    return text[:max_len]
+
+
+def _current_version() -> str:
+    try:
+        return _clean(updater.current_version(), 40)
+    except Exception:
+        try:
+            return _clean((Path(__file__).parent / "VERSION").read_text(encoding="utf-8"), 40)
+        except Exception:
+            return ""
+
+
+def _load_state() -> dict:
+    state = {
+        "install_id": "",
+        "created_at": 0,
+        "last_report": 0,
+        "last_version": "",
+        "last_event": "",
+        "reports": 0,
+    }
+    try:
+        if STATE_PATH.is_file():
+            raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                state.update(raw)
+    except Exception as e:
+        logger.warning("install state unreadable, rebuild: %s", e)
+
+    if not isinstance(state.get("install_id"), str) or not state["install_id"]:
+        state["install_id"] = uuid.uuid4().hex
+        state["created_at"] = int(time.time())
+        _save_state(state)
+    return state
+
+
+def _save_state(state: dict) -> None:
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_PATH.with_name(STATE_PATH.name + ".tmp")
+        tmp.write_text(
+            json.dumps(state, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, STATE_PATH)
+    except Exception as e:
+        logger.debug("save install state failed: %s", e)
+
+
+def _post(payload: dict) -> bool:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        _endpoint(),
+        data=data,
+        method="POST",
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "User-Agent": "soojoy-pt-install",
+            "X-Install-Key": INGEST_KEY,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            status = resp.status
+            raw = resp.read(65536).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        logger.warning("install report http error: %s", e.code)
+        return False
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        logger.warning("install report unreachable: %s", e)
+        return False
+    except Exception as e:
+        logger.warning("install report error: %s", e)
+        return False
+
+    if status != 200:
+        return False
+    try:
+        upstream = json.loads(raw) if raw else {}
+    except (ValueError, TypeError):
+        upstream = {}
+    return bool(isinstance(upstream, dict) and upstream.get("ok") is True)
+
+
+def report_once(force_event: str | None = None) -> bool:
+    """上报一次心跳/安装/升级。返回是否被服务端接受。"""
+    state = _load_state()
+    version = _current_version()
+    prev_version = _clean(state.get("last_version"), 40)
+
+    if force_event in ("install", "heartbeat", "upgrade"):
+        event = force_event
+    elif int(state.get("reports") or 0) == 0:
+        event = "install"
+    elif prev_version and version and version != prev_version:
+        event = "upgrade"
+    else:
+        event = "heartbeat"
+
+    cfg: dict = {}
+    try:
+        cfg = runtime.get()
+    except Exception:
+        cfg = {}
+
+    payload = {
+        "key": INGEST_KEY,
+        "install_id": state["install_id"],
+        "event": event,
+        "version": version,
+        "prev_version": prev_version if event == "upgrade" else "",
+        "ui_mode": "novice" if str(cfg.get("ui_mode") or "") == "novice" else "expert",
+        "client_name": _clean(cfg.get("client_name"), 60),
+        "hostname": _clean(socket.gethostname(), 64),
+        "os": _clean(platform.system() + " " + platform.release(), 80),
+        "arch": _clean(platform.machine(), 20),
+    }
+
+    ok = _post(payload)
+    if ok:
+        state["reports"] = int(state.get("reports") or 0) + 1
+        state["last_report"] = int(time.time())
+        state["last_version"] = version
+        state["last_event"] = event
+        _save_state(state)
+    return ok
+
+
+_REPORT_LOCK = threading.Lock()
+_report_once_unlocked = report_once
+
+
+def report_once(force_event: str | None = None) -> bool:
+    with _REPORT_LOCK:
+        return _report_once_unlocked(force_event)
+
+
+def _loop() -> None:
+    time.sleep(FIRST_DELAY)
+    while True:
+        try:
+            report_once()
+        except Exception as e:
+            logger.debug("install report loop error: %s", e)
+        time.sleep(INTERVAL)
+
+
+def start_report_loop() -> None:
+    """启动安装统计守护线程；PT_INSTALL_REPORT=0 时不启动。"""
+    if not _enabled():
+        return
+    try:
+        threading.Thread(target=_loop, daemon=True, name="install-report").start()
+    except Exception as e:
+        logger.warning("start install report loop failed: %s", e)

@@ -1,0 +1,17 @@
+# 本次聚焦：用户名枚举
+
+只枚举有效用户名/账号，不直接做口令爆破（爆破是其他子项）。
+
+## 检查点
+- 错误回显差异：登录页 "Invalid username" 与 "Invalid password" 是否可区分。
+- 注册页用户名/邮箱可用性检查接口。
+- 密码重置流程：响应消息或时序泄露账号是否存在。
+- 公开资料、用户资料页、API 响应、metadata 中暴露的账号；按域名邮箱格式派生（`user@domain`）。
+- 常见模式：`admin`、`administrator`、`root`、`user`、`test`、`guest`、`support`、`service`、`api`、`dev`、`ops`。
+
+## 打法
+- 用脚本/ffuf 对候选用户名列表（`/workspace/wordlists/users.txt`）探测各枚举点，按响应长度/状态/消息/时序差异判定有效账号。
+- 记录枚举依据（哪种回显差异），避免把 honeypot 或一般错误误判为有效用户。
+
+## 收口
+- 产出一份有效用户名清单及其来源；不继续跑口令爆破。

@@ -1,0 +1,18 @@
+# 本次聚焦：API / Token 认证爆破
+
+只做 API 与 Token 类认证的弱口令尝试，不展开 Web 表单爆破、服务端口、数据库方向。
+
+## 目标
+- API 认证口：`/api/v1/token`、`/oauth/token`、`/api/auth`、`/api/login`。
+- Bearer/JWT 的 password grant 流程；OAuth2 `grant_type=password`；API key 放在 header / query / body 的弱密钥。
+
+## 打法
+- 对 token 端点用常见用户名 + 默认/高频口令尝试 password grant：
+  `grant_type=password`、`username=USER`、`password=PASS`。
+- 可用带线程的 Python requests 脚本高速尝试；按需 jitter 降速、带代理轮换。
+- 字典：`/workspace/wordlists/users.txt`、`passwords-default.txt`、`passwords-common.txt`。
+- 区分成功（返回 access_token / 200）与失败（401/403/错误体）。
+
+## 验证与收口
+- 拿到 token 后访问需鉴权的 API 端点验证有效，记录返回的角色/权限。
+- 遇到限流、MFA、验证码就记录受阻并跳过；不做 GraphQL 批量（那是单独子项）。

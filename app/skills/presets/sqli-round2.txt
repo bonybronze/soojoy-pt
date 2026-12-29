@@ -1,0 +1,22 @@
+本次安全测试授权范围：仅本次输入的目标（URL/IP）；不探测任何第三方域名、IP、CDN、登录/支付/短信等外部回调域名；白名单外资产只记录不探测。
+
+【本轮目标：围绕已确认注入点做权限与可写性复核，不重复枚举库表】
+- 已确认注入点：GET /?plugin=opz_nav&url= 。url 参数需先 Base64 编码后再提交；服务端解码后拼进：
+  select * from emlogdh_opz_nav where value like '%"<解码值>"%'
+- 已确认事实（无需重复验证）：报错型 SQLi，MariaDB 10.3.39，数据库 wwwpanda_dhdhdh，账号 wwwpanda_dhdhdh@localhost，全局权限 USAGE，无 SUPER，datadir /var/lib/mysql，web 绝对路径 /home/wwwpanda/domains/home.panda.tw/public_html。
+
+【本轮要补全的结论（全部只读）】
+1. 账号权限：经 information_schema.USER_PRIVILEGES / SCHEMA_PRIVILEGES / TABLE_PRIVILEGES，确认该账号是否具备 INSERT、UPDATE、DELETE、FILE、CREATE、DROP 权限；给出库级与 emlogdh_user 等关键表级的权限清单。
+2. 文件读写：判断 FILE 权限是否可用；用 LOAD_FILE() 尝试读取 /etc/hostname、/etc/passwd（仅只读验证，能读回显即说明有 FILE 读权限）。
+3. 堆叠查询：判断数据库驱动是否接受分号堆叠的第二条语句；可用时间盲注（SLEEP）或副作用判断，不要执行写语句。
+4. 把上述结论汇总成明确判断：该注入点是否具备“写库”“写文件/命令执行”的能力，依据是什么。
+
+【编码层与工具提醒】
+- 该参数存在 Base64 编码层：sqlmap 明文 Payload 会被解码成乱码、默认 tamper 打不通。对本点优先用手工 extractvalue/updatexml 报错通道；只有未编码的明文参数才直接调用 sqlmap。
+- sqlmap 可用于：--is-dba、--privileges、--file-read 等只读判断；不要用 --os-shell、--file-write、--sql-query 写操作。
+
+【严禁动作】
+- 严禁 INSERT/UPDATE/DELETE/DROP/ALTER/CREATE 写库；严禁 INTO OUTFILE/DUMPFILE 写文件；不删除、不改写任何业务数据；不爆破口令；不读取与本次判断无关的用户敏感数据。
+
+【报告与去重】
+- 该 SQLi 漏洞已在历史报告中记录，本轮不要重复上报一条新的“注入存在”结论；只补充权限、可写性、堆叠与文件读的复核结果，附可复现请求、Payload 与回显证据。

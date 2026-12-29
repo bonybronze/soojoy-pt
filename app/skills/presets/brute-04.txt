@@ -1,0 +1,20 @@
+# 本次聚焦：网络服务爆破（SSH / FTP / Telnet / SMB / RDP）
+
+只对非 HTTP 网络服务用 nmap NSE `*-brute` 尝试默认与弱口令，不展开 Web 登录、数据库、API 方向。
+
+## 目标端口与脚本
+- SSH 22 `ssh-brute`、FTP 21 `ftp-brute`、Telnet 23 `telnet-brute`、SMB 445 `smb-brute`、RDP 3389（无专用 NSE 时用等价客户端脚本）。
+- 先用 nmap 服务识别确认端口开放与服务版本，再选对应 brute 脚本。
+
+## 打法
+```
+nmap -p 21 --script ftp-brute \
+  --script-args userdb=/workspace/wordlists/users.txt,passdb=/workspace/wordlists/passwords-default.txt <目标>
+```
+- 其他服务换端口与脚本名：`ssh-brute`、`smb-brute`、`telnet-brute`。
+- 先默认/厂商口令表，命中不到再用高频表；加 `--script-timeout 30s --host-timeout 2m` 兜底。
+- 字典在 `/workspace/wordlists/`。
+
+## 验证与收口
+- 命中后用该凭据实际登录（SSH/FTP/SMB）确认可读权限，记录账号与可访问资源。
+- 服务关闭、需密钥、被封禁或锁定账号时记录受阻并跳过；数据库服务归单独子项，不在此重复。

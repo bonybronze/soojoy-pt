@@ -1,0 +1,18 @@
+# 本次聚焦：默认与厂商凭据检测
+
+只检查应用、框架、设备、数据库、云组件的默认/厂商凭据与硬编码凭据，不做大规模字典爆破。
+
+## 检查点
+- 厂商默认：`admin/admin`、`admin/password`、`root/root`、`guest/guest` 等。
+- 框架默认：`django/admin`、`tomcat/tomcat`、`weblogic/weblogic`、`jboss`、`nginx` 管理口。
+- 设备/IoT/路由器/摄像头：厂商专用默认账号。
+- 数据库默认：`postgres/postgres`、`sa/sa`、`root/(empty)`。
+- 配置文件、源码、文档、前端 JS 中泄露的硬编码凭据、API key。
+
+## 打法
+- 用默认凭据表 `passwords-default.txt` 对识别出的登录口逐一尝试；不铺开高频大表。
+- 结合目录/配置发现，找硬编码凭据后回填到对应登录口验证。
+
+## 验证与收口
+- 命中默认凭据后验证登录态与权限，记录对应产品/版本与凭据位置。
+- 无默认凭据可试、或产品无已知默认账号时，记录结论并收口。
