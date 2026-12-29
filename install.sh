@@ -65,7 +65,7 @@ docker compose restart orchestrator >/dev/null 2>&1 || true
 PORT="$(grep -E '^WEB_PORT=' .env | cut -d= -f2 | tr -d '[:space:]' || true)"
 PORT="${PORT:-12160}"
 BIND="$(grep -E '^WEB_BIND=' .env | cut -d= -f2 | tr -d '[:space:]' || true)"
-BIND="${BIND:-127.0.0.1}"
+BIND="${BIND:-0.0.0.0}"
 
 info "等待编排器就绪（最多约 2 分钟）..."
 ok=0

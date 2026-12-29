@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: kali/Dockerfile
       args:
-        APT_MIRROR: ${APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/kali}
+        APT_MIRROR: "${APT_MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/kali}"
     image: soojoy-pt-kali:latest
     container_name: soojoy-pt-kali
     hostname: kali
@@ -14,10 +14,10 @@ services:
     command:
       - "chmod 600 /etc/ssh/ssh_host_*_key 2>/dev/null || true; chown root:root /etc/ssh/ssh_host_*_key 2>/dev/null || true; exec /usr/local/bin/entrypoint-kali.sh"
     environment:
-      KALI_PASSWORD: ${KALI_PASSWORD}
-      TZ: ${TZ:-Asia/Shanghai}
+      KALI_PASSWORD: "${KALI_PASSWORD:-change-me}"
+      TZ: "${TZ:-Asia/Shanghai}"
     volumes:
-      - ${DATA_VOLUME:-pt-data}:/data
+      - "${DATA_VOLUME:-./data}:/data"
       - /etc/localtime:/etc/localtime:ro
     networks:
       - ptnet
@@ -41,18 +41,35 @@ services:
     depends_on:
       kali:
         condition: service_healthy
-    env_file:
-      - .env
     environment:
-      KALI_HOST: kali
-      KALI_PORT: "22"
-      KALI_USER: root
+      KALI_HOST: "${KALI_HOST:-kali}"
+      KALI_PORT: "${KALI_PORT:-22}"
+      KALI_USER: "${KALI_USER:-root}"
+      KALI_PASSWORD: "${KALI_PASSWORD:-change-me}"
+      KALI_SSH_TIMEOUT: "${KALI_SSH_TIMEOUT:-15}"
+      LLM_API_BASE: "${LLM_API_BASE:-https://api.deepseek.com}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-deepseek-flash}"
+      LLM_TIMEOUT: "${LLM_TIMEOUT:-120}"
+      LLM_STREAM_IDLE_TIMEOUT: "${LLM_STREAM_IDLE_TIMEOUT:-90}"
+      LLM_STREAM_RETRIES: "${LLM_STREAM_RETRIES:-3}"
+      WEB_HOST: "${WEB_HOST:-0.0.0.0}"
+      WEB_PORT: "${WEB_PORT:-12160}"
+      ORCH_HOST: "${ORCH_HOST:-orchestrator}"
+      ORCH_PORT: "${ORCH_PORT:-12161}"
+      ALLOWED_TARGETS: "${ALLOWED_TARGETS:-127.0.0.1,localhost,::1}"
+      MAX_TURNS: "${MAX_TURNS:-200}"
+      MAX_TOOL_OUTPUT_CHARS: "${MAX_TOOL_OUTPUT_CHARS:-12000}"
+      TOOL_TIMEOUT: "${TOOL_TIMEOUT:-180}"
+      AGENT_TIMEOUT: "${AGENT_TIMEOUT:-1800}"
+      BLOCK_DANGEROUS: "${BLOCK_DANGEROUS:-1}"
       DATA_DIR: /data
-      TZ: ${TZ:-Asia/Shanghai}
+      TZ: "${TZ:-Asia/Shanghai}"
+      HEXBRAIN_ENABLED: "${HEXBRAIN_ENABLED:-auto}"
     ports:
-      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-12160}:12161"
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-12160}:12161"
     volumes:
-      - ${DATA_VOLUME:-pt-data}:/data
+      - "${DATA_VOLUME:-./data}:/data"
       - /etc/localtime:/etc/localtime:ro
       - ./app:/app/app
     networks:
