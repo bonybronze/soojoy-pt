@@ -8,6 +8,10 @@
 
 支持**专业模式**（完整终端工作台：AI 自动渗透、内网横向、Kali 工具库、任务与九章报告）与**无障碍模式**（AI 对话式自动渗透，支持语音输入）；首次启动提供六步安装向导，**开箱即用、无需配置 `.env`**。更多界面见[界面预览](#界面预览)。
 
+> 🌐 **在线导航页（Windows 一键安装 / 修复 / 卸载 / 启动）**：<https://www.soojoy.net/pt/>
+>
+> Windows 普通用户无需手动安装 Docker、无需 `git clone`，在 PowerShell 执行一行命令即可按菜单安装「轻量版（免 Docker）」或「全量版（WSL2 + Docker 离线镜像）」；完整命令、菜单编号、卸载与数据备份、端口与排障见 [`windows/README.md`](windows/README.md)。
+
 > ## ⚠️ 法律与授权声明（使用前必读）
 >
 > 本软件是**授权安全测试工具**，仅可用于：
@@ -44,6 +48,20 @@
 
 ## ⚡ 快速开始（开箱即用，无需配置）
 
+### 方式零：Windows 一键安装导航（推荐普通用户）
+
+无需手动安装 Docker、无需 `git clone`，在 Windows PowerShell 执行一行命令，按菜单安装「轻量版（免 Docker）」或「全量版（WSL2 + Docker 离线镜像）」，并支持修复、卸载、备份与启动：
+
+```powershell
+irm c.soojoy.net/pt | iex
+```
+
+- 在线导航页（含界面预览与完整说明）：<https://www.soojoy.net/pt/>
+- 完整命令、菜单编号、卸载 / 数据备份 / 端口 / 排障：[`windows/README.md`](windows/README.md)
+- 轻量版默认端口 `12160`，全量版默认端口 `8090`；默认安装到 `D:\SOOJOY_AIPENTEST`。
+
+> 下面的 `docker compose up -d --build` 是**从源码构建**的部署方式（默认端口 `12160`），适合开发者与自建环境；普通 Windows 用户建议直接使用上面的一键导航。
+
 仓库已内置全部默认值，**不需要手动创建 `.env`、不需要改密码**。已安装 Docker Compose v2 后，在项目根目录执行：
 
 ```bash
@@ -64,6 +82,7 @@ docker compose up -d --build
 
 - [界面预览](#界面预览)
 - [快速开始（开箱即用）](#快速开始开箱即用)
+- [Windows 一键安装 / 卸载命令手册](windows/README.md)
 - [功能特性](#功能特性)
 - [架构与端口](#架构与端口)
 - [环境要求](#环境要求)
