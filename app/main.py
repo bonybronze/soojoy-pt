@@ -51,6 +51,49 @@ async def _start_proxy_manager():
         asyncio.create_task(kali.normalize_mirror())
     except Exception as _e:  # noqa: BLE001
         print("[kali] 软件源自愈跳过：", _e, flush=True)
+    # d364：被服务重启打断的任务（meta.interrupted）先前只被标记为 stopped、不生成报告，
+    # 客户会看到“停止了但没报告”。这里按事件流在后台补生成，串行执行、限条数，失败不影响启动。
+    try:
+        asyncio.create_task(_recover_interrupted_reports())
+    except Exception as _e:  # noqa: BLE001
+        print("[report] 补报告任务启动失败：", _e, flush=True)
+
+
+async def _recover_interrupted_reports(limit: int = 5):
+    """启动后给「因服务重启而中断、且还没有报告」的任务补生成客户报告。"""
+    await asyncio.sleep(20)  # 等控制台、AI 配置与 Kali 连接就绪
+    try:
+        tasks = events.manager.list_meta() or []
+    except Exception as _e:  # noqa: BLE001
+        print("[report] 读取任务列表失败：", _e, flush=True)
+        return
+    from .runtime_settings import REPORTS_DIR as _REPORTS_DIR
+    reports_dir = _REPORTS_DIR
+    pend = []
+    for m in tasks:
+        tid = m.get("id") or ""
+        meta = m.get("meta") if isinstance(m.get("meta"), dict) else m
+        if not tid or (meta or {}).get("status") != "stopped":
+            continue
+        if not (meta or {}).get("interrupted"):
+            continue
+        if (reports_dir / f"{tid}.html").is_file():
+            continue
+        pend.append((meta.get("updated_at") or meta.get("created_at") or 0, tid, meta.get("target") or ""))
+    pend.sort(reverse=True)
+    for _, tid, target in pend[:limit]:
+        try:
+            t = events.manager.get(tid)
+            if t and t.get("reporting"):
+                continue
+            print(f"[report] 为中断任务补生成报告：{tid} ({target})", flush=True)
+            await agent._finalize_client_report(
+                tid, target,
+                "（该任务因服务重启被中断，以下内容基于中断前的真实事件流整理，"
+                "未执行或无记录的环节如实标注为未获取。）",
+            )
+        except Exception as _e:  # noqa: BLE001
+            print(f"[report] 补生成失败 {tid}：", _e, flush=True)
 
 # d334：AI 登记通道改为自动激活；启动时把历史 pending 台账幂等升级为 active（失败不阻断启动）。
 try:

@@ -2128,6 +2128,17 @@ body.pane-open .view.overlay-layer{left:calc(var(--act-w) + var(--side-w)) !impo
 .nv-quick::-webkit-scrollbar{display:none !important}
 
 /* ===== d363 WiFi 审计页 ===== */
+.wf-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
+.wf-head-btns{display:flex;align-items:center;gap:8px;margin-left:auto}
+.wf-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:2px 0 12px}
+.wf-stat{min-width:0;border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px;background:rgba(255,255,255,.015);display:flex;flex-direction:column;gap:3px}
+.wf-stat-l{font-size:12.5px;color:var(--faint);line-height:1.5}
+.wf-stat b{font-size:15px;line-height:1.45;color:var(--green-bright);word-break:break-word;overflow-wrap:anywhere}
+.wf-stat .dim{font-size:12.5px;line-height:1.55;word-break:break-word;overflow-wrap:anywhere}
+@media (max-width:760px){
+  .wf-head-btns{margin-left:0;width:100%}
+  .wf-head-btns .btn{flex:1 1 auto}
+}
 .wf-cmd{margin:10px 0 0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:rgba(255,255,255,.02);color:var(--green-soft);white-space:pre-wrap;word-break:break-all;font-size:12.8px;line-height:1.6;min-height:38px}
 #view-wifi .table .btn{padding:2px 9px;font-size:12.4px;white-space:nowrap}
 #view-wifi .table th,#view-wifi .table td{white-space:nowrap;vertical-align:middle}
@@ -2135,3 +2146,10 @@ body.pane-open .view.overlay-layer{left:calc(var(--act-w) + var(--side-w)) !impo
 .wf-check{display:flex;align-items:flex-start;gap:8px;margin:12px 0 0;font-size:13.2px;color:var(--dim);cursor:pointer;line-height:1.6}
 .wf-check input{width:16px;height:16px;margin-top:2px;accent-color:var(--green);flex:0 0 auto}
 .wf-check b{color:var(--green-soft)}
+/* d361：WiFi 页表单栅格自适应——窄卡片里不再把三列压到正文截断 */
+#view-wifi .px-form-grid{grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 12px;align-items:start}
+#view-wifi .px-form-grid .inp{min-width:0}
+#view-wifi .px-form-grid .field{min-width:0;margin:0}
+@media (max-width:760px){
+  #view-wifi .px-form-grid{grid-template-columns:1fr}
+}

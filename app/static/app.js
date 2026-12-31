@@ -3818,6 +3818,7 @@ const WELCOME_CHIPS = [
   { label: "msf Metasploit", cmd: "msf" },
   { label: "findings 漏洞台账", cmd: "findings" },
   { label: "brute 弱口令", cmd: "brute" },
+  { label: "wifi 无线审计", cmd: "wifi" },
   { label: "nmap", cmd: "nmap -sV -Pn 127.0.0.1" },
   { label: "whatweb", cmd: "whatweb --color=never http://127.0.0.1:8090" },
   { label: "ip a", cmd: "ip a" },
@@ -3835,6 +3836,7 @@ const MENU_ROOT = [
   { n: 7, name: "状态总览", desc: "AI / Kali / 白名单 / 任务 / 报告", cmd: "status", kind: "cmd", run: "status" },
   { n: 8, name: "设置", desc: "AI 密钥 / 白名单 / 邮件 / 电话 / 更新 / 反馈 / 密码", cmd: "settings", kind: "cmd", run: "settings" },
   { n: 9, name: "使用说明", desc: "无障碍模式用法 / 二次渗透（自动·手动）/ 导航命令", cmd: "help", kind: "cmd", run: "help" },
+  { n: 10, name: "无线审计", desc: "无线网卡自检 / 补固件与工具 / 扫附近 AP / 只给无线名称交给 AI（终端 wifi 同效）", cmd: "wifi", kind: "cmd", run: "wifi" },
   { n: 0, name: "重新显示编号菜单", desc: "清屏并回到菜单", cmd: "menu", kind: "menu" },
 ];
 
@@ -3941,6 +3943,8 @@ const TERM_HELP = [
   "    ai / 序号 1   AI 菜单：标准 / 轻量 / 深度 / 全技能 / 爆破 / 自定义向导 / 存活探测 / nmap / whatweb",
   "    scan          完整 9 步自定义向导 · ai <URL> 带目标直接按默认打法开跑 · brute 弱口令 12 专项",
   "    kb <关键词>   检索本地技能库（789 个/攻防 251，只读不执行）：kb all 全库 · kb cat 分类 · kb show 名称",
+  "    wifi / WiFi   无线审计（大小写均可）：wifi 自检网卡与工具 · wifi prepare 补固件和工具 ·",
+  "                  wifi scan 扫附近 AP · wifi <无线名称> 只给名称，AI 接管抓握手+踢线+GPU 掩码",
   "选定打法后输入目标时可 Tab 补全 URL（白名单 + 历史）。",
   "",
   "说明：目标加入白名单即视为授权全部操作，AI 可直接爆破/利用/反弹 shell 并把明文凭据、",
@@ -9318,6 +9322,27 @@ function nvPentestPrompt(t) {
   return "你是授权渗透测试助手。请对目标 " + t + " 进行完整的自动黑盒渗透：存活探测、端口与服务指纹、Web 指纹、常见漏洞与弱口令验证；发现可利用点时复现并固定证据（请求包/PoC、明文凭据、命令输出），最后给出风险评级、修复建议与可交付的客户报告。所有操作严格限定在已授权目标及其子域/同 C 段内；禁止拒绝服务、删除或加密业务数据、部署长期后门。";
 }
 
+/* d364：从一句自然语言里抠出无线名称（SSID）。
+   规则：引号里的优先；其次「名称是/名字叫 X」；否则剥掉意图词与标点后剩下的整段就是 SSID。
+   SSID 本身可能是中文或带空格，所以只剥前缀意图词，不拆中间内容。 */
+function nvExtractSsid(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  const quoted = s.match(/[“"「『']([^”"」』']{1,64})[”"」』']/);
+  if (quoted) return quoted[1].trim();
+  const named = s.match(/(?:名称|名字|ssid)\s*(?:是|为|叫|：|:)\s*([^\s，。,.!?！？；;]{1,64})/i);
+  if (named) return named[1].trim();
+  const called = s.match(/(?:叫|连|连接|搜到|看到)\s*([^\s，。,.!?！？；;]{1,64})/);
+  if (called) return called[1].trim();
+  s = s.replace(/^(?:帮我|请你|请|麻烦)?\s*(?:测试|测一下|测|破解|爆破|扫一下|扫描|跑一下|跑|连一下|连)?\s*(?:一下)?\s*(?:这个|那个)?\s*(?:无线网络|无线网|无线|wifi|wi-?fi|wlan|热点)\s*(?:的名称|名称|名字|的)?\s*(?:是|为|叫|：|:)?\s*/i, "");
+  s = s.replace(/^(?:帮我|请你|请|麻烦)\s*(?:测试|破解|爆破|扫一下|扫描|跑一下)?\s*/i, "");
+  s = s.replace(/^[\s：:，,、\-—]+|[\s：:，,。.、\-—]+$/g, "");
+  s = s.replace(/(?:的)?(?:握手|密码|口令|测试|破解|爆破|漏洞|渗透)$/g, "").trim();
+  if (!s || s.length > 64) return "";
+  if (!/[0-9A-Za-z\u4e00-\u9fa5]/.test(s)) return "";
+  return s;
+}
+
 const NoviceUI = {
   inited: false,
   history: [],
@@ -9466,6 +9491,11 @@ const NoviceUI = {
     this.addUser(text);
     const mt = text.match(NV_TARGET_RE);
     const verb = /(测|扫描|渗透|挖|漏洞|爆破|攻击|nmap|sqlmap|查一下|看看|帮我|打|验证|检测)/i.test(text);
+    // d364：无障碍也支持无线审计——只要话里带「无线/wifi/wlan/热点」，就只认一个无线名称，其余交给 AI。
+    if (/(无线|wifi|wi-?fi|wlan|热点|握手|路由器密码)/i.test(text)) {
+      await this.startWifiFlow(text);
+      return;
+    }
     // d358：无障碍也能走内网横向——只要话里带「内网/横向/跳板」，就先列维护列表里的入口主机。
     if (!mt && /(内网|横向|跳板|打内网|穿透内网|维护列表)/.test(text)) {
       await this.startIntranetFlow(text);
@@ -9475,6 +9505,68 @@ const NoviceUI = {
     const short = rest.length <= 6;
     if (mt && (verb || short)) await this.startPentest(mt[0]);
     else await this.askQa(text);
+  },
+
+  /* d364：无障碍无线审计——客户只输入无线名称，剩下的（扫目标/monitor/抓握手+踢线/GPU 掩码/字典）交给 AI。 */
+  async startWifiFlow(raw) {
+    const ssid = nvExtractSsid(raw);
+    if (!ssid) {
+      this.addAi("请直接告诉我无线名称，比如「无线名称是 CMCC-Office 5G」（大小写、空格要和路由器上一致）。");
+      return;
+    }
+    const tip = this.addAi("收到，无线网络「" + ssid + "」。开始前需要你确认一句：已经有客户对这个无线网络的书面授权（只测这一个，其他一律不碰）。");
+    const box = document.createElement("div");
+    box.style.display = "flex";
+    box.style.flexWrap = "wrap";
+    box.style.gap = "8px";
+    box.style.marginTop = "10px";
+    const ok = document.createElement("button");
+    ok.type = "button";
+    ok.className = "btn primary sm";
+    ok.textContent = "已授权，开始测";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn ghost sm";
+    no.textContent = "名称写错了，我重新输";
+    ok.addEventListener("click", () => {
+      box.remove();
+      this.startWifiTask(ssid, tip);
+    });
+    no.addEventListener("click", () => {
+      box.remove();
+      tip.bubble.textContent = "好的，请重新把无线名称发给我（只发名称也可以）。";
+      try { $("nv-input").focus(); } catch (e) {}
+    });
+    box.appendChild(ok);
+    box.appendChild(no);
+    tip.bubble.appendChild(box);
+    this.scroll();
+  },
+
+  async startWifiTask(ssid, tip) {
+    tip.bubble.textContent = "已授权，正在启动无线审计任务「" + ssid + "」…（AI 会先看网卡和工具，缺什么自己装）";
+    let r;
+    try {
+      r = await api("/api/wifi/ai", {
+        method: "POST",
+        body: JSON.stringify({ ssid, authorized: true, tier: "deep" }),
+      });
+    } catch (e) {
+      tip.bubble.textContent = "启动失败：" + (e && e.message ? e.message : "未知错误")
+        + "。可先在专业模式「无线网络」页检查网卡与工具（终端执行 wifi 也能自检）。";
+      const b = document.createElement("button");
+      b.className = "btn ghost sm"; b.style.marginTop = "10px"; b.textContent = "切到专业模式看无线页";
+      b.addEventListener("click", () => switchUiMode("expert"));
+      tip.bubble.appendChild(document.createElement("br"));
+      tip.bubble.appendChild(b);
+      this.scroll();
+      return;
+    }
+    const tid = (r && r.task_id) || "";
+    if (!tid) { tip.bubble.textContent = "启动失败：未返回任务编号。"; return; }
+    tip.bubble.textContent = "已启动无线审计任务 " + tid + "（深度模式）：扫目标 → monitor → 抓握手+踢线 → GPU 掩码 → rockyou，进度见下方。";
+    const card = this.createTaskCard(tid, "无线 " + ssid);
+    this.subscribe(tid, card);
   },
 
   /* d358：无障碍内网横向——列出维护列表里的已确认主机，点一台即以其为入口启动。 */
@@ -9898,6 +9990,7 @@ const WifiUI = {
     this.bound = true;
     const on = (id, fn) => { const el = this.$(id); if (el) el.addEventListener("click", fn); };
     on("wf-btn-check", () => this.loadStatus(true));
+    on("wf-btn-prepare", () => this.prepareWifi());
     on("wf-btn-scan", () => this.scan());
     on("wf-btn-cap", () => this.previewCapture());
     on("wf-btn-cap-run", () => this.runCapture());
@@ -9981,8 +10074,21 @@ const WifiUI = {
         ? (r.monitor ? "支持 monitor 模式" : "未检测到 monitor 模式能力")
         : "无无线接口（见下方说明）";
     }
+    if (this.$("wf-usb")) {
+      const bus = (r && r.usb_bus) || 0;
+      this.$("wf-usb").textContent = bus ? "USB 已直通" : "USB 未直通";
+    }
+    if (this.$("wf-usb-meta")) {
+      const bus = (r && r.usb_bus) || 0;
+      const wifiDev = (r && r.usb_wifi) || 0;
+      this.$("wf-usb-meta").textContent = !bus
+        ? "未挂载 USB 总线：插上外接 USB 无线网卡后会自动挂载（安装时已装好直通组件）"
+        : (!wifiDev
+            ? "USB 总线已挂载，但没识别到无线 USB 设备（内置 PCIe 网卡不可用，需外接）"
+            : "识别到无线 USB 设备 " + wifiDev + " 个 · 固件" + (r && r.firmware ? "已就绪" : "缺失"));
+    }
     const tools = (r && r.tools) || {};
-    const keys = ["iw", "nmcli", "airmon-ng", "airodump-ng", "aircrack-ng", "hcxdumptool"];
+    const keys = ["iw", "airmon-ng", "airodump-ng", "aircrack-ng", "hcxdumptool", "hashcat"];
     const have = keys.filter((k) => tools[k]);
     if (this.$("wf-tools")) this.$("wf-tools").textContent = have.length + " / " + keys.length;
     if (this.$("wf-tools-meta")) {
@@ -9994,6 +10100,22 @@ const WifiUI = {
     if (ifaces.length) {
       if (this.$("wf-iface") && !this.$("wf-iface").value.trim()) this.$("wf-iface").value = ifaces[0];
       if (this.$("wf-cap-iface") && !this.$("wf-cap-iface").value.trim()) this.$("wf-cap-iface").value = ifaces[0] + "mon";
+    }
+  },
+
+  // d364：一键补齐无线固件与工具（固件 / hashcat / hcxtools / usbutils）；走终端执行，安装过程可见。
+  async prepareWifi() {
+    const btn = this.$("wf-btn-prepare");
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api("/api/wifi/prepare");
+      if (!r || !r.command) throw new Error("后端未返回安装命令");
+      this.toTerminal(r.command, "正在补齐无线组件（固件 + hashcat + hcxtools + usbutils），装完点「重新检测」");
+      toast("已把补齐命令送进终端，装完会显示 hashcat / 固件复查结果", "ok", 4000);
+    } catch (e) {
+      toast("补齐无线组件失败：" + (e.message || e), "err", 4000);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
 

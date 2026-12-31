@@ -27,8 +27,14 @@ _STATUS_CMD = (
     'echo "==IW=="; (iw dev 2>/dev/null | sed -n "s/^[[:space:]]*Interface \\(.*\\)$/\\1/p"); '
     'echo "==SYS=="; for d in /sys/class/net/*; do n=${d##*/}; if [ -e "$d/wireless" ]; then echo "$n"; fi; done; '
     'echo "==MON=="; (iw list 2>/dev/null | grep -E "^[[:space:]]*\\*[[:space:]]*monitor" | wc -l); '
-    'echo "==TOOLS=="; for t in iw nmcli aircrack-ng airodump-ng airmon-ng hcxdumptool reaver wifite hashcat; '
-    'do printf "%s=%s\\n" "$t" "$(command -v $t 2>/dev/null || echo -)"; done'
+    'echo "==TOOLS=="; for t in iw nmcli aircrack-ng airodump-ng airmon-ng hcxdumptool reaver wifite hashcat lsusb; '
+    'do printf "%s=%s\\n" "$t" "$(command -v $t 2>/dev/null || echo -)"; done; '
+    # USB 总线可见性：直通成功才有 /dev/bus/usb/00x/00y，容器里能看到 USB 无线网卡（lsusb 有输出）
+    'echo "==USBBUS=="; if [ -d /dev/bus/usb ]; then ls /dev/bus/usb/*/* 2>/dev/null | wc -l; else echo "none"; fi; '
+    'echo "==USBDEV=="; (lsusb 2>/dev/null | grep -ciE "wireless|802\\.11|wlan|wi-?fi|atheros|ralink|realtek|mediatek|rtl8|mt7" || echo 0); '
+    # 固件与内核模块：有网卡但 modprobe 失败时，多半是固件没装
+    'echo "==FW=="; if [ -d /lib/firmware ] && [ -n "$(ls -A /lib/firmware 2>/dev/null)" ]; then echo "yes"; else echo "no"; fi; '
+    'echo "==KVER=="; uname -r'
 )
 
 
@@ -144,15 +150,16 @@ async def wifi_status():
     ifaces: list[str] = []
     monitor = False
     tools: dict[str, bool] = {}
+    info: dict[str, str] = {}
     section = ""
     for raw in (out or "").splitlines():
         line = raw.strip()
         if line.startswith("==") and line.endswith("=="):
-            section = line.strip("=")
+            section = line.strip("=").upper()
             continue
         if not line:
             continue
-        if section == "IW" or section == "SYS":
+        if section in ("IW", "SYS"):
             if line not in ifaces:
                 ifaces.append(line)
         elif section == "MON":
@@ -163,8 +170,49 @@ async def wifi_status():
         elif section == "TOOLS" and "=" in line:
             name, _, path = line.partition("=")
             tools[name.strip()] = path.strip() not in ("", "-")
+        elif section in ("USBBUS", "USBDEV", "FW", "KVER"):
+            info[section.lower()] = line
 
+    usb_bus = 0
+    try:
+        usb_bus = int(info.get("usbbus", "none")) if info.get("usbbus", "none") != "none" else 0
+    except ValueError:
+        usb_bus = 0
+    usb_wifi = 0
+    try:
+        usb_wifi = int(info.get("usbdev", "0") or 0)
+    except ValueError:
+        usb_wifi = 0
+    fw = info.get("fw", "no") == "yes"
     has_aircrack = tools.get("aircrack-ng", False)
+
+    # 分档诊断：把「找不到网卡」拆成能直接动手的四种情况，不再一句「没有无线网卡」了事。
+    if ifaces:
+        hint = f"无线接口就绪：{', '.join(ifaces)}" + ("" if monitor else "（该网卡不支持 monitor 模式，抓包/踢线会失败）")
+        diag = "ready"
+    elif usb_bus == 0:
+        diag = "no-usb-bus"
+        hint = (
+            "容器看不到 USB 总线（/dev/bus/usb 不存在），宿主机的无线网卡没有接进来。"
+            "Windows 全量版：直通组件已随安装器装好，插上外接 USB 无线网卡后重启桌面「SOOJOY.AI 全量版」启动器即可自动挂载；"
+            "笔记本内置 PCIe 网卡（Intel AX201 等）穿不过 WSL2，无法用于抓包，必须用 USB 网卡。"
+            "Linux/飞牛：启动参数加 --device=/dev/bus/usb。"
+        )
+    elif usb_wifi == 0:
+        diag = "usb-no-wifi"
+        hint = (
+            "USB 总线已直通，但没识别到无线网卡。把 USB 无线网卡（RTL8812AU / MT7612U 这类支持 monitor 模式的）"
+            "插到宿主机后被 usbipd 绑定并 attach 到容器，然后点「重新检测」。"
+        )
+    elif not fw:
+        diag = "no-firmware"
+        hint = "无线网卡已直通，但容器内没有 /lib/firmware，驱动起不来。点「一键补齐无线组件」自动安装固件与工具。"
+    else:
+        diag = "driver"
+        hint = (
+            "网卡已直通、固件也在，但内核没起 wlan 接口：多半是该芯片驱动不在宿主内核里（WSL2 内核模块有限），"
+            "换一块 RTL8812AU / MT7612U 这类 WSL2 现成驱动的网卡，或改用一台原生 Linux（Kali）机器执行同一套命令。"
+        )
     return {
         "ok": True,
         "wireless": bool(ifaces),
@@ -172,12 +220,12 @@ async def wifi_status():
         "ifaces": ifaces,
         "tools": tools,
         "crack_ready": has_aircrack and tools.get("airmon-ng", False),
-        "note": (
-            "" if ifaces
-            else "Kali 侧没有检测到无线网卡。容器/NAS 默认不带无线硬件：把宿主机上的 USB 无线网卡"
-                 "（支持 monitor 模式，如 RTL8812AU / MT7612U）直通给 Kali 容器，或在客户现场用一台带无线网卡的"
-                 " Kali 机器执行同一套命令。"
-        ),
+        "usb_bus": usb_bus,
+        "usb_wifi": usb_wifi,
+        "firmware": fw,
+        "kernel": info.get("kver", ""),
+        "diag": diag,
+        "note": hint,
     }
 
 
@@ -315,10 +363,16 @@ def build_ai_prompt(ssid: str, bssid: str, chan: str, iface: str) -> str:
         f"BSSID：{bssid_txt}\n"
         f"信道：{chan_txt}\n"
         f"接口：{iface_txt}\n\n"
-        "按顺序执行，每一步先说明意图再动手；环境不满足就如实说明并停止，禁止编造数据：\n"
-        "1) run_shell 执行 `iw dev`，确认 Kali 侧有没有无线接口。没有就立即报告"
-        "“当前 Kali 侧没有无线网卡，无线流程无法执行”，列出需要直通给容器的网卡类型"
-        "（支持 monitor 的 RTL8812AU / MT7612U 等），然后结束，不要继续往下做。\n"
+        "按顺序执行，每一步先说明意图再动手；环境不满足就如实说明，禁止编造数据：\n"
+        "1) 先自检硬件与工具：run_shell 执行 `iw dev; ls /sys/class/net; lsusb 2>/dev/null | head; ls /lib/firmware | head -3`。\n"
+        "   - 没有无线接口但 lsusb 里有无线网卡：说明驱动/固件没起来，先执行 "
+        "`apt-get update && for p in firmware-atheros firmware-ralink firmware-realtek firmware-iwlwifi firmware-misc-nonfree wireless-regdb usbutils; do "
+        "apt-get install -y --no-install-recommends $p || echo skip $p; done`，再 `ip link` / `iw dev` 复查；仍无接口就按下面的「无法继续」处理。\n"
+        "   - 没有接口且 lsusb 里也没有无线网卡：说明网卡没接进容器，**不要直接结束**，先给客户一条可执行的做法："
+        "Windows 全量版让客户插上外接 USB 无线网卡（RTL8812AU / MT7612U 这类），然后重新双击桌面启动器（直通组件安装时已装好，会自动挂载）；"
+        "笔记本内置 PCIe 网卡（Intel AX201 等）穿不过 WSL2，不能用于抓包。Linux/飞牛用 --device=/dev/bus/usb 挂载。把这条指引原样写给客户后结束本步。\n"
+        "   - 缺少工具（hashcat / hcxtools / aircrack-ng / iw）时自己装，不要问客户："
+        "`apt-get update && apt-get install -y --no-install-recommends hashcat hcxtools aircrack-ng iw wireless-regdb`。\n"
         "2) 有网卡则定位目标：`iw dev <iface> scan` 或 `nmcli -t -f SSID,BSSID,CHAN,SIGNAL,SECURITY device wifi list`，"
         "找到与该 SSID 完全一致（区分大小写、含空格）的条目，取出 BSSID、信道、加密方式。"
         "SSID 为隐藏网络或扫不到真实名字时，直接说明“拿不到 SSID 就无法计算 PMK”并结束；"
@@ -356,6 +410,48 @@ def build_ai_prompt(ssid: str, bssid: str, chan: str, iface: str) -> str:
     )
 
 
+def start_wifi_ai(
+    ssid: str,
+    bssid: str = "",
+    chan: str = "",
+    iface: str = "",
+    tier: str = "standard",
+    turns: int | None = None,
+) -> str:
+    """建 WiFi 专项任务并起 agent，返回 task_id。HTTP 端点与终端 `wifi` 命令共用。"""
+    prompt = build_ai_prompt(ssid, bssid, chan, iface)
+    t = (tier or "standard").strip().lower()
+    if t not in ("quick", "standard", "deep"):
+        t = "standard"
+    target = bssid or ssid
+    tid = events.manager.create(
+        target=f"wifi://{ssid}" if not bssid else f"wifi://{ssid}@{bssid}",
+        prompt=prompt,
+        mode="agent",
+        command=f"wifi-ai:ssid={ssid}" + (f";bssid={bssid}" if bssid else ""),
+    )
+    _spawn(agent.run_agent(tid, target, prompt, skill_ids=[], preset="wifi", tier=t, turns=turns))
+    return tid
+
+
+@router.get("/prepare")
+def wifi_prepare():
+    """一键补齐无线组件（固件 + hashcat + hcxtools + usbutils）。
+
+    返回一段终端命令而不是后台静默 apt：客户/我们自己能看到安装过程，装不上也看得见原因。
+    """
+    return {
+        "ok": True,
+        "command": (
+            "apt-get update && for p in firmware-atheros firmware-ralink firmware-realtek firmware-iwlwifi "
+            "firmware-misc-nonfree wireless-regdb usbutils hcxtools hashcat aircrack-ng iw wifite; do "
+            "apt-get install -y --no-install-recommends $p || echo \"[skip] $p\"; done; "
+            "echo '== 复查 =='; iw dev; ls /lib/firmware | head -3; command -v hashcat"
+        ),
+        "note": "装完点「重新检测」；固件与 hashcat 都在 Kali 侧，装一次即可常驻。",
+    }
+
+
 @router.post("/ai")
 async def wifi_ai(body: WifiAiIn):
     """客户只给无线名称，agent 接管剩下全流程（含自动踢线、GPU 掩码爆破）。"""
@@ -384,20 +480,12 @@ async def wifi_ai(body: WifiAiIn):
             status_code=400,
         )
 
-    prompt = build_ai_prompt(ssid, bssid, chan, iface)
     try:
         tier = (body.tier or "standard").strip().lower()
         if tier not in ("quick", "standard", "deep"):
             tier = "standard"
         turns = body.turns if body.turns and body.turns > 0 else None
-        target = bssid or ssid
-        tid = events.manager.create(
-            target=f"wifi://{ssid}" if not bssid else f"wifi://{ssid}@{bssid}",
-            prompt=prompt,
-            mode="agent",
-            command=f"wifi-ai:ssid={ssid}" + (f";bssid={bssid}" if bssid else ""),
-        )
-        _spawn(agent.run_agent(tid, target, prompt, skill_ids=[], preset="wifi", tier=tier, turns=turns))
+        tid = start_wifi_ai(ssid, bssid, chan, iface, tier, turns)
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": "启动 WiFi 专项任务失败：" + str(e)[:120]}, status_code=500)
     return {"ok": True, "task_id": tid, "tier": tier}

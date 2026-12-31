@@ -18,7 +18,7 @@ CLIENT_REPORT_SYSTEM = """你是授权渗透测试的客户交付报告撰写专
 硬性要求：
 1. 只基于提供的真实记录，严禁编造端口、服务、漏洞、账号、密码、shell 回连或 PoC 结果；记录中没有的内容写“本次未获取/未成功”，并简述已尝试的方法与受阻原因。
 2. 报告必须使用以下固定章节，章节不得省略（无内容也要写明“本次未发现/未获取”）：
-   # 渗透测试报告（客户交付版）
+   # 渗透测试报告
    ## 一、测试概况
    （目标、测试时间、授权范围、测试方式：黑盒 + AI 辅助、报告密级提示：含明文敏感凭据，限客户授权人员阅知，建议加密传输）
    ## 二、执行摘要
@@ -102,7 +102,7 @@ def _transcript(tid: str, limit: int = 28000) -> str:
 
 def _fallback_report(target: str, final_text: str, transcript: str) -> str:
     now = time.strftime("%Y-%m-%d %H:%M:%S")
-    return f"""# 渗透测试报告（客户交付版）
+    return f"""# 渗透测试报告
 
 ## 一、测试概况
 - 目标：`{target}`
@@ -158,13 +158,13 @@ def _save(tid: str, md: str) -> tuple[str, str]:
     html = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>客户交付渗透报告 {tid}</title>
+<title>渗透测试报告 {tid}</title>
 <style>{_REPORT_CSS}</style>
 <style>{extra_css}</style></head>
 <body>
 <div id="pt-bg"></div><div id="pt-veil"></div>
 <div class="wrap">
-<div class="bar">SOOJOY.AI PENTEST · 授权黑盒渗透测试客户交付报告 · {tid}</div>
+<div class="bar">SOOJOY.AI PENTEST · 授权黑盒渗透测试 · {tid}</div>
 {cloud_html}
 {body}
 </div>

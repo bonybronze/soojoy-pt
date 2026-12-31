@@ -6,7 +6,7 @@
   <title>SOOJOY.AI · 渗透测试控制台</title>
   <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=20261230d348">
   <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=20261230d348">
-  <link rel="stylesheet" href="/static/styles.css?v=20270101d359b1">
+  <link rel="stylesheet" href="/static/styles.css?v=20270101d361">
 </head>
 <body class="in-terminal pane-open">
   <div class="bg-layer" aria-hidden="true"></div>
@@ -500,6 +500,7 @@
                   <li>结束自动生成中文报告（含漏洞复现、明文凭据、shell 记录），可在线查看、下载或发送邮件。</li>
                   <li>过程中拿到的 <b>SSH / Webshell / 反弹会话会自动登记到「维护列表」</b>，确认后即可统一连接、调取和管理，无需手动记录。</li>
                   <li>要打内网：直接说“用维护列表里的某台机器打内网”，或进左侧「内网」选择已登记主机作为入口；暂时没有目标时，也可以直接问安全问题（只读问答，不执行命令、不扫描）。</li>
+                  <li>要测无线：直接用一句话说无线名称，例如“无线名称是 CMCC-Office 5G”，确认已获客户授权后，扫目标 / 抓握手 / 踢线 / GPU 掩码全由 AI 完成，结果同样进报告。</li>
                 </ol>
                 <div class="help-note">无障碍模式与专业模式共用同一套授权与护栏：<b>加入白名单即视为授权全部测试，不再弹二次确认</b>；但禁止 DoS、删改/加密业务数据和部署长期后门，对本机 Kali 环境的毁灭性命令会被硬拦截。</div>
 
@@ -515,7 +516,7 @@
                 <div class="help-note">授权边界：二次渗透的原目标已在白名单；报告中出现的<b>新 IP / 域名 / 内网网段</b>若要作为独立目标，必须先在「设置 → 授权白名单」加入，否则接口会返回 403 拦截。以已授权主机为入口、在其内网执行不受此限。</div>
 
                 <h3>三、导航与终端命令</h3>
-                <p>左侧导航：终端、仪表盘、渗透、内网、维护列表、任务、工具、报告、<b>续测</b>、问答、设置。终端输入 <code>menu</code> 可重新显示编号菜单（1–9），常用命令：</p>
+                <p>左侧导航：终端、仪表盘、渗透、内网、维护列表、任务、工具、报告、<b>续测</b>、问答、设置。终端输入 <code>menu</code> 可重新显示编号菜单（1–10），常用命令：</p>
                 <table>
                   <thead><tr><th>命令</th><th>作用</th></tr></thead>
                   <tbody>
@@ -528,6 +529,7 @@
                     <tr><td><code>followup</code></td><td>打开「续测」页：选报告后一键自动续打，或切到手动编辑指令；也可用 <code>followup auto</code> / <code>followup manual</code> 直接进入对应模式（可带报告 ID）</td></tr>
                     <tr><td><code>allow</code></td><td>管理授权白名单（IP / CIDR / 域名，支持智能展开子域与 C 段）</td></tr>
                     <tr><td><code>tasks</code></td><td>任务中心：事件回放、停止、补生成报告、发送通知</td></tr>
+                    <tr><td><code>wifi</code></td><td>无线审计（大小写均可）：<code>wifi</code> 自检网卡与工具、<code>wifi prepare</code> 补固件和工具、<code>wifi scan</code> 扫附近 AP、<code>wifi &lt;无线名称&gt;</code> 只给名称交给 AI</td></tr>
                     <tr><td><code>help</code></td><td>打开本使用说明</td></tr>
                     <tr><td><code>settings</code></td><td>AI 密钥、白名单、邮件电话、更新、反馈、密码</td></tr>
                   </tbody>
@@ -936,26 +938,32 @@
 
             <div class="card">
               <div class="card-h"><span class="tag">[LINK]</span> 无线环境自检 · 网卡 / Monitor / 工具链</div>
-              <div class="px-status-row">
+              <div class="wf-head">
                 <span class="badge" id="wf-health">检测中…</span>
                 <span class="dim small" id="wf-note"></span>
-                <span class="px-spacer"></span>
-                <button class="btn" id="wf-btn-check" type="button">重新检测</button>
+                <span class="wf-head-btns">
+                  <button class="btn" id="wf-btn-prepare" type="button">一键补齐无线组件</button>
+                  <button class="btn" id="wf-btn-check" type="button">重新检测</button>
+                </span>
               </div>
-              <div class="px-ip-grid">
-                <div class="px-ip-box">
-                  <span class="px-ip-l">无线接口</span>
+              <div class="wf-stats">
+                <div class="wf-stat">
+                  <span class="wf-stat-l">无线接口</span>
                   <b id="wf-ifaces" class="mono">—</b>
                   <span class="dim small" id="wf-ifaces-meta"></span>
                 </div>
-                <div class="px-arrow">⇄</div>
-                <div class="px-ip-box">
-                  <span class="px-ip-l">抓包 / 爆破工具</span>
+                <div class="wf-stat">
+                  <span class="wf-stat-l">USB 直通 / 固件</span>
+                  <b id="wf-usb" class="mono">—</b>
+                  <span class="dim small" id="wf-usb-meta"></span>
+                </div>
+                <div class="wf-stat">
+                  <span class="wf-stat-l">抓包 / 爆破工具</span>
                   <b id="wf-tools" class="mono">—</b>
                   <span class="dim small" id="wf-tools-meta"></span>
                 </div>
               </div>
-              <p class="hint">检测在 Kali 侧执行（<code>iw dev</code> / <code>iw list</code> / <code>command -v</code>）。容器与 NAS 默认没有无线硬件：把宿主机 USB 无线网卡（支持 monitor 模式，如 RTL8812AU / MT7612U）直通给 Kali 容器后再点「重新检测」；工具缺失到「工具 → 无线与抓包」装 <code>aircrack-ng</code>（含 airodump-ng / airmon-ng）、<code>iw</code>、<code>hcxdumptool</code>。无网卡时扫描会直接报原因，不会编数据。</p>
+              <p class="hint">检测在 Kali 侧执行（<code>iw dev</code> / <code>lsusb</code> / <code>command -v</code>）。宿主机的内置无线网卡进不了容器：笔记本的 PCIe 网卡（Intel AX201 / MediaTek 等）无法穿过 WSL2，WSL2 没有 PCI 直通能力。要跑抓包/踢线/爆破，插一块支持 monitor 的<b>外接 USB 网卡</b>（RTL8812AU / MT7612U 这类）即可，安装器已内置直通组件，插上后点「重新检测」会自动挂载，不需要运行任何 bat。缺固件或 hashcat 时点「一键补齐无线组件」。终端里也可以直接用：<code>wifi</code> 自检、<code>wifi prepare</code> 补组件、<code>wifi ai &lt;无线名称&gt;</code> 交给 AI。</p>
             </div>
 
             <div class="card">
@@ -1795,6 +1803,6 @@ localhost
 
   <script src="/static/site-logo.js?v=20261230d348"></script>
   <script src="/static/clock-font.js?v=20261230d348"></script>
-  <script src="/static/app.js?v=20270101d359b1"></script>
+  <script src="/static/app.js?v=20270101d361"></script>
 </body>
 </html>

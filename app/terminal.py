@@ -52,6 +52,7 @@ BUILTIN_CMDS = [
     "touch", "stat", "file", "diff", "vim", "vi", "nano", "man", "info", "exit", "logout",
     "scan", "ai", "brute", "menu", "clock", "lock", "soojoy",
     "kb", "skill", "skills",
+    "wifi", "wlan", "wireless",
 ]
 
 # 常见工具参数补全（按首命令）
@@ -307,6 +308,224 @@ async def _kb_categories_hint() -> str:
     return "可用分类：" + "、".join(cats)
 
 
+# ---------------------------------------------------------------------------
+# d364：终端 `wifi` 内建命令（大小写不敏感）——查硬件 / 补组件 / 扫描 / AI 接管
+#   wifi                     自检无线环境
+#   wifi prepare             一键补齐无线固件与工具（apt）
+#   wifi scan                扫描附近 AP
+#   wifi ai <SSID>           只给无线名称，AI 接管全流程（含踢线、抓握手、GPU 掩码）
+#   wifi <SSID>              等价 wifi ai <SSID>
+# 事件流实时镜像到终端：tool.start / tool.output / tool.heartbeat / agent.final 逐条落地。
+# ---------------------------------------------------------------------------
+_WIFI_KW = {"status", "prepare", "install", "scan", "ai", "help", "-h", "--help", "?"}
+
+_WIFI_HELP = (
+    "WiFi 无线审计（大小写均可）：\n"
+    "  wifi                 自检：无线网卡 / USB 直通 / 固件 / 工具链\n"
+    "  wifi prepare         一键补齐无线固件与工具（hashcat、hcxtools、固件）\n"
+    "  wifi scan            扫描附近 AP（含 BSSID / 信道 / 加密）\n"
+    "  wifi ai <无线名称>   只给无线名称，AI 接管：扫目标→monitor→抓握手+踢线→GPU 掩码→字典\n"
+    "  wifi <无线名称>      等价 wifi ai <无线名称>\n"
+    "说明：目标是真实 AP，需已获得客户书面授权；不做钓鱼热点 / Evil Twin。\n"
+)
+
+
+def _wifi_parse(command: str) -> tuple[str, str]:
+    """把命令拆成 (动作, 无线名称)；wireless/wlan 与 wifi 等价，大小写不敏感。"""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    args = tokens[1:] if tokens else []
+    if not args:
+        return "status", ""
+    first = args[0]
+    low = first.lower()
+    if low in _WIFI_KW:
+        if low in ("prepare", "install"):
+            return "prepare", ""
+        if low == "scan":
+            return "scan", ""
+        if low == "ai":
+            return "ai", " ".join(args[1:]).strip()
+        if low in ("help", "-h", "--help", "?"):
+            return "help", ""
+        return "status", ""
+    # 不是已知子命令 → 整串当无线名称（AI 接管），保留 SSID 里的空格。
+    return "ai", " ".join(args).strip()
+
+
+async def _wifi_status_text() -> str:
+    from . import wifi as _wifi
+    try:
+        st = await _wifi.wifi_status()  # noqa: F821 - FastAPI 端点函数可直接调用
+    except Exception as e:  # noqa: BLE001
+        return f"[wifi] 自检失败：{type(e).__name__}: {e}"
+    if isinstance(st, JSONResponse):
+        st = json.loads(st.body.decode("utf-8")) if hasattr(st, "body") else {}
+    ifaces = st.get("ifaces") or []
+    tools = st.get("tools") or {}
+    lines = ["[wifi] 无线环境自检"]
+    lines.append("  无线接口：" + (", ".join(ifaces) if ifaces else "无"))
+    if ifaces:
+        lines.append("  monitor 支持：" + ("是" if st.get("monitor") else "否（抓包/踢线会失败）"))
+    lines.append(f"  USB 直通：{'已直通' if st.get('usb_bus') else '未直通'}（识别到无线设备 {st.get('usb_wifi', 0)} 个）")
+    lines.append("  固件：" + ("已就绪" if st.get("firmware") else "缺失（需 wifi prepare）"))
+    miss = [k for k, v in tools.items() if not v and k not in ("nmcli", "wifite")]
+    lines.append("  工具：" + ("齐全" if not miss else "缺 " + "、".join(miss)))
+    if st.get("note"):
+        lines.append("  诊断：" + str(st["note"]))
+    if not ifaces:
+        lines.append("下一步：wifi prepare 补组件；Windows 全量版插上外接 USB 无线网卡后重开桌面启动器即自动挂载（内置 PCI 网卡不可用）。")
+    else:
+        lines.append("下一步：wifi scan 看附近 AP，或直接 wifi <无线名称> 交给 AI。")
+    return "\n".join(lines) + "\n"
+
+
+async def _wifi_stream_task(tid: str, q: asyncio.Queue, stop_event: asyncio.Event) -> int:
+    """把 AI 任务的实质事件镜像到终端（agent.delta 只有字数，不镜像正文）。"""
+    from . import events as _events
+    qe = _events.manager.subscribe(tid)
+    asked_stop = False
+    rc = 0
+    try:
+        while True:
+            if stop_event.is_set() and not asked_stop:
+                asked_stop = True
+                _events.manager.request_stop(tid)
+                await q.put({"type": "out", "stream": "stdout",
+                             "data": "[pt] 已请求中断 AI 任务，等待收尾…\n"})
+            try:
+                ev = await asyncio.wait_for(qe.get(), timeout=15.0)
+            except asyncio.TimeoutError:
+                await q.put({"type": "out", "stream": "stdout",
+                             "data": "[pt] AI 仍在执行（抓包/爆破阶段可能长时间无新行，属正常）…\n"})
+                continue
+            etype = ev.get("type") or ""
+            data = ev.get("data") or {}
+            if etype == "tool.start":
+                cmd = str(data.get("command") or "").replace("\n", " ")
+                if len(cmd) > 160:
+                    cmd = cmd[:160] + " …"
+                await q.put({"type": "out", "stream": "stdout", "data": f"\r\n[执行] {cmd}\r\n"})
+            elif etype == "tool.output":
+                await q.put({"type": "out", "stream": data.get("stream", "stdout"),
+                             "data": data.get("chunk", "")})
+            elif etype == "tool.heartbeat":
+                await q.put({"type": "out", "stream": "stdout",
+                             "data": f"[pt] 已运行 {int(data.get('elapsed') or 0)} 秒 · {data.get('hint') or ''}\n"})
+            elif etype == "tool.blocked":
+                await q.put({"type": "out", "stream": "stderr",
+                             "data": f"[拦截] {data.get('command') or data.get('tool') or ''}：{data.get('reason') or ''}\n"})
+            elif etype == "tool.error":
+                await q.put({"type": "out", "stream": "stderr",
+                             "data": f"[工具异常] {data.get('name') or ''}：{data.get('error') or ''}\n"})
+            elif etype == "agent.thinking":
+                await q.put({"type": "out", "stream": "stdout",
+                             "data": f"[AI] 第 {data.get('turn') or '?'} 轮分析中…\n"})
+            elif etype == "agent.final":
+                txt = (data.get("text") or "").strip()
+                if txt:
+                    await q.put({"type": "out", "stream": "stdout", "data": "\r\n[AI 结论文本]\r\n" + txt + "\r\n"})
+            elif etype == "report.ready":
+                await q.put({"type": "out", "stream": "stdout",
+                             "data": "[报告] 客户交付报告已生成，可在「报告」页下载。\n"})
+            elif etype == "task.tokens":
+                pass
+            elif etype in ("task.done", "task.stopped", "task.error"):
+                if etype == "task.done":
+                    await q.put({"type": "out", "stream": "stdout",
+                                 "data": f"\r\n[wifi] AI 任务完成（{tid}，{data.get('turns') or '?'} 轮，"
+                                         f"{data.get('tokens') or 0} tokens）。\r\n"})
+                elif etype == "task.stopped":
+                    rc = 130
+                    await q.put({"type": "out", "stream": "stdout",
+                                 "data": f"\r\n[wifi] AI 任务已停止（{tid}）。\r\n"})
+                else:
+                    rc = 1
+                    await q.put({"type": "out", "stream": "stderr",
+                                 "data": f"\r\n[wifi] AI 任务失败：{data.get('message') or data.get('hint') or ''}\r\n"})
+                break
+    finally:
+        _events.manager.unsubscribe(tid, qe)
+    return rc
+
+
+async def _wifi_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Event) -> bool:
+    """处理 wifi/wlan/wireless 内建命令；非该命令返回 False，交给真实 Kali 执行。"""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    if not tokens or tokens[0].lower() not in ("wifi", "wlan", "wireless"):
+        return False
+
+    action, arg = _wifi_parse(command)
+    from . import wifi as _wifi
+
+    if action == "help":
+        await q.put({"type": "out", "stream": "stdout", "data": _WIFI_HELP})
+        return True
+
+    if action == "status":
+        await q.put({"type": "out", "stream": "stdout", "data": await _wifi_status_text()})
+        return True
+
+    if action == "prepare":
+        prep = _wifi.wifi_prepare()
+        cmd = prep["command"]
+        await q.put({"type": "out", "stream": "stdout",
+                     "data": "[wifi] 开始补齐无线组件（apt 下载/解包阶段可能长时间无新行）…\n"})
+        result = await kali.run_stream(
+            cmd, (lambda stream, chunk: _wifi_put(q, stream, chunk)),
+            timeout=900, stop_event=stop_event, pty=True, idle_timeout=20.0,
+        )
+        await q.put({"type": "out", "stream": "stdout",
+                     "data": f"[wifi] 组件安装结束（rc={result.get('rc')}）。用 wifi 复查。\n"})
+        return True
+
+    if action == "scan":
+        await q.put({"type": "out", "stream": "stdout", "data": "[wifi] 扫描附近 AP…\n"})
+        cmd = ('iw dev >/dev/null 2>&1; IF=$(iw dev 2>/dev/null | sed -n "s/^[[:space:]]*Interface \\(.*\\)$/\\1/p" | head -1); '
+               'if [ -z "$IF" ]; then echo "没有无线接口：先 wifi prepare 或直通 USB 网卡"; exit 3; fi; '
+               'echo "== 接口 $IF =="; iw dev "$IF" scan 2>/dev/null | awk \'/^BSS /{b=$2} /signal:/{s=$2} '
+               '/^[[:space:]]*SSID:/{print b"\\t"s"\\t"substr($0,8)}\'')
+        result = await kali.run_stream(
+            cmd, (lambda stream, chunk: _wifi_put(q, stream, chunk)),
+            timeout=120, stop_event=stop_event, pty=True, idle_timeout=15.0,
+        )
+        return True
+
+    # action == "ai"
+    ssid = arg
+    if not ssid:
+        await q.put({"type": "out", "stream": "stderr",
+                     "data": "[wifi] 缺少无线名称。用法：wifi ai <无线名称>  或  wifi <无线名称>\n"})
+        return True
+    if len(ssid) > 64:
+        await q.put({"type": "out", "stream": "stderr", "data": "[wifi] 无线名称过长（≤32 字节）。\n"})
+        return True
+    await q.put({"type": "out", "stream": "stdout",
+                 "data": f"[wifi] AI 接管：目标 SSID=「{ssid}」，先自检硬件与工具，再扫目标→monitor→抓握手+踢线→"
+                         f"GPU 掩码→字典。授权确认已记入任务记录。\n"})
+    try:
+        tid = _wifi.start_wifi_ai(ssid, "", "", "", "standard", None)
+    except Exception as e:  # noqa: BLE001
+        await q.put({"type": "out", "stream": "stderr",
+                     "data": f"[wifi] 启动 AI 任务失败：{type(e).__name__}: {e}\n"})
+        return True
+    await q.put({"type": "out", "stream": "stdout", "data": f"[wifi] 任务已创建：{tid}\n"})
+    rc = await _wifi_stream_task(tid, q, stop_event)
+    if rc:
+        await q.put({"type": "out", "stream": "stdout", "data": f"[wifi] 退出码 {rc}\n"})
+    return True
+
+
+async def _wifi_put(q: asyncio.Queue, stream: str, chunk: str):
+    if chunk:
+        await q.put({"type": "out", "stream": stream, "data": chunk})
+
+
 async def _skill_kb_builtin(command: str) -> str | None:
     """处理 kb/skill(s) 内置命令；非该命令返回 None，交由真实 Kali 执行。"""
     try:
@@ -486,6 +705,14 @@ async def exec_command(body: ExecIn):
         async def runner():
             nonlocal final_meta
             try:
+                # d364：wifi/wlan/wireless 内建命令先接管（大小写不敏感），命中即流式输出并结束本条命令。
+                if await _wifi_builtin(command, q, stop_event):
+                    cwd1 = sess.get("cwd") or ""
+                    dur1 = round(time.time() - start, 2)
+                    await q.put({"type": "end", "rc": 0, "cwd": cwd1,
+                                 "duration": dur1, "killed": False, "timed_out": False})
+                    _audit(sid, command, cwd1, 0, dur1, False, False)
+                    return
                 kb_output = await _skill_kb_builtin(command)
                 if kb_output is not None:
                     cwd0 = sess.get("cwd") or ""
