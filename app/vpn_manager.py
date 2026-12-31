@@ -281,14 +281,14 @@ class VpnManager:
 
     # ---------------- 安装客户端 ----------------
     async def install(self) -> dict[str, Any]:
-        from .kali import kali
+        from .kali import kali, MIRROR_SH
 
         self._phase = "connecting"
         self._reason = "正在安装 wireguard / openvpn …"
         try:
             out = await kali.run_simple(
-                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive "
-                "apt-get install -y -qq wireguard openvpn",
+                f"{MIRROR_SH}; timeout 120 apt-get update -o Acquire::http::Timeout=25 "
+                "&& DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard openvpn",
                 timeout=480, _wrap=False,
             )
             # 写入持久化包清单，kali 容器重建后 entrypoint 自动重装。
@@ -425,7 +425,7 @@ class VpnManager:
 
     async def _ensure_squid(self) -> bool:
         """按需在 Kali 安装 squid（可选 egress 依赖）；不写入持久化包清单，重建后按需重装。"""
-        from .kali import kali
+        from .kali import kali, MIRROR_SH
         try:
             chk = await kali.run_simple(
                 "command -v squid >/dev/null 2>&1 && echo yes || echo no",
@@ -434,7 +434,8 @@ class VpnManager:
             if "yes" in (chk or ""):
                 return True
             await kali.run_simple(
-                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid",
+                f"{MIRROR_SH}; timeout 120 apt-get update -o Acquire::http::Timeout=25 "
+                "&& DEBIAN_FRONTEND=noninteractive apt-get install -y -qq squid",
                 timeout=480, _wrap=False,
             )
             chk2 = await kali.run_simple(

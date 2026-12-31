@@ -41,6 +41,7 @@ _PLAIN_FIELDS = [
     "name", "customer", "kind", "channel", "host", "port", "username",
     "ws_url", "ws_param", "ws_type", "shell_id", "expires_at", "notes",
     "tags", "authorized", "cleanup_note", "rev_lhost", "rev_payload",
+    "via",
 ]
 _SECRET_FIELDS = {
     "password": "password_enc",
@@ -198,6 +199,7 @@ def _normalize(data: dict, existing: dict | None = None) -> dict:
     h.setdefault("ws_param", "cmd")
     h.setdefault("ws_type", "php-cmd")
     h.setdefault("shell_id", "")
+    h.setdefault("via", "")
     h.setdefault("rev_lhost", "")
     h.setdefault("rev_payload", "")
     h.setdefault("tags", [])
@@ -374,7 +376,48 @@ def mark_test(hid: str, ok: bool, info: str = "") -> None:
 # ---------------------------------------------------------------------------
 # 连接执行（SSH / SFTP / Webshell）
 # ---------------------------------------------------------------------------
-async def ssh_connect(h: dict, timeout: int = 12):
+class _TunneledConn:
+    """经跳板建立的 SSH 连接：代理 conn.run / start_sftp_client，退出时连跳板一起关。
+
+    为什么需要它：控制台编排器与内网主机通常没有路由（Docker 网段隔离），
+    只能从已入库的入口主机跳进去；asyncssh 支持 tunnel= 复用跳板连接。
+    """
+
+    def __init__(self, jump, conn):
+        self._jump = jump
+        self._conn = conn
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        try:
+            self._conn.close()
+            await self._conn.wait_closed()
+        except Exception:
+            pass
+        try:
+            self._jump.close()
+            await self._jump.wait_closed()
+        except Exception:
+            pass
+        return False
+
+    def close(self):
+        try:
+            self._conn.close()
+        except Exception:
+            pass
+        try:
+            self._jump.close()
+        except Exception:
+            pass
+
+
+async def _connect_direct(h: dict, timeout: int):
     import asyncssh
     return await asyncssh.connect(
         h["host"],
@@ -385,6 +428,43 @@ async def ssh_connect(h: dict, timeout: int = 12):
         connect_timeout=timeout,
         login_timeout=timeout,
     )
+
+
+async def ssh_connect(h: dict, timeout: int = 12):
+    """连 SSH；若该主机登记了 via（跳板 host_id），先连跳板再隧道到目标。"""
+    import asyncssh
+
+    via = str(h.get("via") or "").strip()
+    if not via:
+        return await _connect_direct(h, timeout)
+
+    jump = get_host(via)
+    if not jump:
+        raise RuntimeError(f"跳板 {via} 不在维护列表，无法经跳板连接")
+    if (jump.get("status") or "") != "active":
+        raise RuntimeError(f"跳板「{jump.get('name') or via}」未激活，无法经跳板连接")
+    if (jump.get("kind") or "") != "ssh":
+        raise RuntimeError(f"跳板「{jump.get('name') or via}」不是 SSH 通道，暂不支持作为跳板")
+    jump_conn = await _connect_direct(jump, timeout)
+    try:
+        conn = await asyncssh.connect(
+            h["host"],
+            port=int(h.get("port") or 22),
+            username=h.get("username") or "root",
+            password=dec_secret(h.get("password_enc")),
+            known_hosts=None,
+            connect_timeout=timeout,
+            login_timeout=timeout,
+            tunnel=jump_conn,
+        )
+    except Exception:
+        try:
+            jump_conn.close()
+            await jump_conn.wait_closed()
+        except Exception:
+            pass
+        raise
+    return _TunneledConn(jump_conn, conn)
 
 
 async def ssh_exec(h: dict, cmd: str, timeout: int = 60) -> dict:

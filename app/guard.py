@@ -8,6 +8,7 @@ P0 边界：
 import ipaddress
 import re
 import socket
+import time
 from urllib.parse import urlparse
 
 from . import config
@@ -184,6 +185,152 @@ def is_target_allowed(target: str) -> tuple[bool, str]:
             "（支持 IP / CIDR / 域名，域名前加 . 可匹配所有子域；加入即视为授权全部操作，无需再勾选确认），保存后立即生效。"
         )
     return True, ""
+
+
+# ---------------------------------------------------------------------------
+# d358：内网横向任务的自动授权
+#
+# 场景：用户点「内网横向渗透测试」等于明确授权“从这台已入库跳板机往它内网打”。
+# 但内网里被发现的主机（如 172.29.0.3）不在白名单里，原先会被 hard block，
+# AI 只能记一笔就停手，客户侧看起来就是“说了在打、其实没自动加白”。
+# 规则（有界、可审计）：
+#   * 只对**内网横向任务**（由 agent 启动时登记 tid）生效；
+#   * 只对私有地址（RFC1918 / 回环 / 链路本地）自动加白，公网地址一律仍需人工加白；
+#   * 命中即把该 IP 精确写入白名单并落一条审计，任务结束不回收（便于续测）。
+# ---------------------------------------------------------------------------
+_INTRANET_TASKS: dict[str, dict] = {}
+
+# 私网全段：内网横向任务一启动就把这几段整体放行（用户口径：私网全部自动加白）。
+PRIVATE_ALLOW_CIDRS = (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "fc00::/7",
+    "fe80::/10",
+)
+
+
+def ensure_private_allowlist(reason: str = "") -> list[str]:
+    """把私网全段写入授权白名单（幂等），返回本次新增项。"""
+    added: list[str] = []
+    try:
+        cur = list(runtime.allowlist)
+        for c in PRIVATE_ALLOW_CIDRS:
+            if c not in cur:
+                cur.append(c)
+                added.append(c)
+        if added:
+            runtime.update({"allowlist": cur})
+    except Exception:
+        return []
+    if added:
+        try:
+            from . import access_hosts as _ah
+            _ah.add_audit(
+                "allowlist.autogrant", "",
+                f"内网横向任务自动授权私网全段：{'、'.join(added)}"
+                + (f" · {reason}" if reason else ""), "ai",
+            )
+        except Exception:
+            pass
+    return added
+
+
+def mark_intranet_task(tid: str, entry_host: str = "") -> None:
+    if not tid:
+        return
+    now = time.time()
+    # 顺手清掉 8 小时前的旧登记，避免长期运行只增不减
+    for k, v in list(_INTRANET_TASKS.items()):
+        if now - float(v.get("ts") or 0) > 8 * 3600:
+            _INTRANET_TASKS.pop(k, None)
+    _INTRANET_TASKS[tid] = {"entry": entry_host, "ts": now}
+    # 私网全部自动加白：横向任务一开始就把 RFC1918/回环/链路本地/私网 IPv6 放行。
+    ensure_private_allowlist(f"任务={tid} 入口={entry_host or '-'}")
+
+
+def unmark_intranet_task(tid: str) -> None:
+    _INTRANET_TASKS.pop(tid, None)
+
+
+def is_intranet_task(tid: str) -> bool:
+    return tid in _INTRANET_TASKS
+
+
+# 入口主机地址 → host_id（由 /api/chat 的内网横向分支登记），用于 host_exec 自动经跳板
+_ENTRY_HINTS: dict[str, str] = {}
+
+
+def remember_entry(addr: str, host_id: str) -> None:
+    a = (addr or "").strip()
+    if a and host_id:
+        _ENTRY_HINTS[a] = host_id
+
+
+def intranet_entry_hint(tid: str) -> str:
+    info = _INTRANET_TASKS.get(tid) or {}
+    entry = str(info.get("entry") or "").strip()
+    if not entry:
+        return ""
+    if entry.startswith("h_"):
+        return entry
+    return _ENTRY_HINTS.get(entry, "")
+
+
+def is_private_host(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+
+
+def intranet_autogrant(tid: str, target: str, *, note: str = "") -> str:
+    """内网横向任务里对私有地址自动加白；成功返回一行中文说明，不满足条件返回空串。"""
+    if not is_intranet_task(tid):
+        return ""
+    raw = (target or "").strip()
+    entry = ""
+    if "/" in raw:
+        # 网段：私网网段一律放行（用户口径：私网全部自动加白），不做前缀裁剪
+        try:
+            net = ipaddress.ip_network(raw, strict=False)
+        except ValueError:
+            return ""
+        if not (net.is_private or net.is_loopback or net.is_link_local):
+            return ""
+        entry = str(net)
+        host = ""
+    else:
+        host = extract_host(raw)
+        if not host or not is_private_host(host):
+            return ""
+        entry = host
+    if host and _host_blocked(host):
+        return ""
+    if _host_allowed(host or entry):
+        return ""
+    try:
+        cur = list(runtime.allowlist)
+        if entry not in cur:
+            cur.append(entry)
+            runtime.update({"allowlist": cur})
+    except Exception:  # 写盘失败就保持拦截，不静默放行
+        return ""
+    try:
+        from . import access_hosts as _ah
+        _ah.add_audit(
+            "allowlist.autogrant", "",
+            f"内网横向任务 {tid} 自动授权 {entry}{(' · ' + note) if note else ''}", "ai",
+        )
+    except Exception:
+        pass
+    return (
+        f"内网横向任务自动授权：{entry} 已加入授权白名单（仅私有地址/网段自动加白，已记审计；"
+        "任务结束后保留以便续测，如需收回请在「设置 → 白名单」删除）。"
+    )
 
 
 def valid_ports(ports: str) -> tuple[bool, str]:

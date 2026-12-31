@@ -806,8 +806,15 @@ class Terminal {
       case "tool.blocked":
         line("ev-block", "⛔ 安全拦截：" + esc(d.reason || "") + (d.command ? "\n命令：" + esc(d.command) : ""));
         break;
+      case "allowlist.auto":
+        line("ev-ok", "✅ 自动加白：" + esc(d.host || d.target || "") + (d.note ? " — " + esc(d.note) : ""));
+        break;
       case "tool.error":
         line("ev-error", "✗ 工具异常 [" + esc(d.name || "") + "] " + esc(d.error || ""));
+        break;
+      case "agent.paused":
+        line("ev-banner", "⏸ 熔断暂停：" + esc(d.reason || (d.kind === "fail" ? "连续同参数失败" : "同一调用重复无进展")) +
+          " — 需要人工确认是否继续（避免原地打转烧 token）");
         break;
       case "agent.final": {
         const n = el("div", "ev-final");
@@ -3219,7 +3226,23 @@ function setUpdateDot(on, latest, current) {
   });
   // 左侧「设置」文字/图标同步高亮，窄导航里也不容易漏掉小红点。
   const navBtn = document.querySelector('.nav-item[data-view="settings"]');
-  if (navBtn) navBtn.classList.toggle("has-update", !!on);
+  if (navBtn) {
+    navBtn.classList.toggle("has-update", !!on);
+    navBtn.title = on && latest
+      ? "设置：发现新版本 " + latest + "（进来选 [6] 系统更新，或直接输入 update now）"
+      : "设置（通知 / 更新 / 反馈都在里面）";
+  }
+  // d355：设置页「系统更新」入口卡片也写明版本与做法，不只是一个小红点。
+  const updCard = document.querySelector('.entry-card[data-goto="update"]');
+  if (updCard) {
+    updCard.classList.toggle("has-update", !!on);
+    const cd = updCard.querySelector(".ec-d");
+    if (cd) {
+      cd.textContent = on && latest
+        ? "有新版本 " + latest + "：点这里一键升级，期间服务自动重启约 10 秒"
+        : "从站点发布目录拉取新版、备份回滚与更新记录";
+    }
+  }
   saveUpdateDotCache(on, latest, current);
 }
 async function refreshUpdateDot() {
@@ -3231,7 +3254,7 @@ async function refreshUpdateDot() {
     if (!d || d.ok === false) return; // 更新源不可用：保留缓存红点，不误隐藏
     updateDotLastOk = Date.now();
     setUpdateDot(!!d.has_update, d.latest, d.current);
-    if (d.has_update && d.latest) notifyUpdateOnce(d.latest);
+    if (d.has_update && d.latest) { notifyUpdateOnce(d.latest); ensureUpdateTip(d.latest); }
   } catch (e) { /* 静默：401 由 api 统一引导登录；网络错误保留缓存 */ }
   finally { updateDotInflight = false; }
 }
@@ -3242,7 +3265,22 @@ function notifyUpdateOnce(latest) {
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
   } catch { /* noop */ }
-  toast("发现新版本 " + latest + "，点左侧「设置 → 系统更新」立即升级", "warn", 7000);
+  toast("发现新版本 " + latest + "：点左侧「设置」→ [6] 系统更新（或输入 update now）立即升级", "warn", 9000);
+}
+// d355：欢迎区“有新版本”提示条；已存在则不重复插入（同一会话内检查多次也只有一个）。
+function ensureUpdateTip(latest) {
+  if (!latest) return;
+  const w = $("tc-welcome");
+  if (!w || $("tc-update-tip")) return;
+  const txt = w.querySelector(".tc-welcome-text");
+  if (!txt) return;
+  const tip = el("div", "tc-warn tc-update-tip");
+  tip.id = "tc-update-tip";
+  tip.title = "打开系统更新";
+  tip.style.cursor = "pointer";
+  tip.textContent = "发现新版本 " + latest + " · 点这里升级 →";
+  tip.addEventListener("click", () => { if (typeof TCM !== "undefined") TCM.cmdUpdate([]); });
+  txt.insertBefore(tip, txt.firstChild);
 }
 function startUpdateDotPoll() {
   if (updateDotTimer) return;
@@ -3729,10 +3767,10 @@ const QUICK_GROUPS = [
   {
     title: "安装 Kali 工具（apt）",
     items: [
-      { label: "apt update", cmd: "apt-get update -qq" },
-      { label: "nmap + whatweb", cmd: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nmap whatweb" },
-      { label: "Web 套件 ffuf/sqlmap/nuclei", cmd: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffuf sqlmap nuclei" },
-      { label: "信息收集 subfinder/httpx", cmd: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends subfinder httpx-toolkit" },
+      { label: "apt update", cmd: `echo "[pt] 检查软件源并更新…"; ${ptMirrorSh()}; timeout 120 apt-get update -o Acquire::http::Timeout=25 -o Acquire::Retries=1 2>&1 | sed -u "s/^/[apt] /"; echo "[pt] 软件源更新结束 rc=$?"` },
+      { label: "nmap + whatweb", cmd: ptInstallCmd("nmap whatweb") },
+      { label: "Web 套件 ffuf/sqlmap/nuclei", cmd: ptInstallCmd("ffuf sqlmap nuclei") },
+      { label: "信息收集 subfinder/httpx", cmd: ptInstallCmd("subfinder httpx-toolkit") },
     ],
   },
 ];
@@ -3744,6 +3782,8 @@ const WELCOME_CHIPS = [
   { label: "clear 清屏", cmd: "clear" },
   { label: "scan 自动渗透测试", cmd: "scan" },
   { label: "ai 自定义挖洞", cmd: "ai" },
+  { label: "msf Metasploit", cmd: "msf" },
+  { label: "findings 漏洞台账", cmd: "findings" },
   { label: "brute 弱口令", cmd: "brute" },
   { label: "nmap", cmd: "nmap -sV -Pn 127.0.0.1" },
   { label: "whatweb", cmd: "whatweb --color=never http://127.0.0.1:8090" },
@@ -3754,7 +3794,7 @@ const WELCOME_CHIPS = [
 /* 编号主菜单：kind = url 待输入目标 / cmd 直接执行 / apt 子菜单 / view 切页 / help / menu */
 const MENU_ROOT = [
   { n: 1, name: "自动渗透测试", desc: "AI 自动打法 / 爆破专项 / 自定义向导 / 存活探测 / 端口扫描 / Web 指纹，选完只填目标即开跑", cmd: "ai", kind: "ai" },
-  { n: 2, name: "内网横向渗透测试", desc: "授权内网：存活与端口发现 / 域与共享枚举 / 凭据复用 / 传递哈希票据 / SMB·WMI·WinRM·SSH 横向与提权", cmd: "intranet", kind: "agent", tag: "HOST", prompt: "内网目标 IP / 网段 CIDR / 主机名（如 192.168.1.0/24）", def: "127.0.0.1", agent: { preset: "intranet", tier: "standard" } },
+  { n: 2, name: "内网横向渗透测试", desc: "授权内网：横向本体 / 流量嗅探抓包 / ARP 劫持中间人，均以维护列表入口主机为跳板", cmd: "intranet", kind: "submenu", view: "intranet" },
   { n: 3, name: "系统信息速览", desc: "whoami / uname / ip / ss / ls", cmd: "whoami / ip / ss", kind: "cmd", run: "whoami; uname -a; ip a; ss -tlnp; ls -la" },
   { n: 4, name: "任务中心", desc: "任务列表 / 事件回放 / 停止 / 报告 / 通知", cmd: "tasks", kind: "cmd", run: "tasks" },
   { n: 5, name: "报告中心", desc: "HTML 九章报告新标签打开，MD 下载", cmd: "reports", kind: "cmd", run: "reports" },
@@ -3763,6 +3803,14 @@ const MENU_ROOT = [
   { n: 8, name: "设置", desc: "AI 密钥 / 白名单 / 邮件 / 电话 / 更新 / 反馈 / 密码", cmd: "settings", kind: "cmd", run: "settings" },
   { n: 9, name: "使用说明", desc: "无障碍模式用法 / 二次渗透（自动·手动）/ 导航命令", cmd: "help", kind: "cmd", run: "help" },
   { n: 0, name: "重新显示编号菜单", desc: "清屏并回到菜单", cmd: "menu", kind: "menu" },
+];
+
+/* d358 内网横向子菜单：横向本体 + 流量嗅探 + ARP 劫持（后两者都需要二层邻接，统一以维护列表的入口主机为跳板执行） */
+const MENU_INTRANET = [
+  { n: 1, name: "内网横向渗透测试", desc: "存活与端口发现 / 域与共享枚举 / 凭据复用 / 传递哈希票据 / SMB·WMI·WinRM·SSH 横向与提权", cmd: "intranet-run", kind: "agent", tag: "HOST", prompt: "内网目标 IP / 网段 CIDR / 主机名（如 192.168.1.0/24）", def: "127.0.0.1", agent: { preset: "intranet", tier: "standard" } },
+  { n: 2, name: "流量嗅探 / 抓包取证", desc: "入口主机上 tcpdump / bettercap 抓包，按主机与协议落盘取证，提取明文凭据线索与会话（限时限额，结束即停）", cmd: "sniff", kind: "agent", tag: "HOST", prompt: "入口主机（维护列表已确认）或内网网段，如 172.29.0.0/24", def: "", agent: { preset: "sniff", tier: "standard" } },
+  { n: 3, name: "ARP 劫持 / 中间人", desc: "授权内网 ARP 欺骗做二层中间人：双向转发不断网、限时抓包、结束必须还原 ARP 表（只针对授权目标与网关）", cmd: "arp-mitm", kind: "agent", tag: "HOST", prompt: "入口主机 + 授权目标/网段（含网关，如 172.29.0.3 网关 172.29.0.1）", def: "", agent: { preset: "arp-mitm", tier: "standard" } },
+  { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
 const MENU_BRUTE = [
@@ -3781,10 +3829,47 @@ const MENU_BRUTE = [
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
+/* d355：apt 安装统一走「先校镜像 → 再分步可见下载」。
+   d354 只做了分步可见输出，但软件源仍可能停在 tuna/http.kali.org（镜像 baked 在旧镜像里、
+   或 .env 还是旧值，OTA 不改 .env），tuna 拉 22MB Packages 能 2 分钟不动，客户看着就是“又卡住”。
+   所以命令里先自愈：源里出现 tuna/aliyun/http.kali.org 就备份后改成 USTC，再 update；
+   update 也给 120 秒上限，超时就打印说明继续用已有索引装，不让整条命令挂死。
+   用函数声明（不是 const）以便在下面 QUICK 常量里提前调用。 */
+function ptMirrorSh() {
+  return 'for f in /etc/apt/sources.list.d/kali.sources /etc/apt/sources.list; do ' +
+    '[ -f "$f" ] || continue; ' +
+    'if grep -qE "mirrors\\.tuna\\.tsinghua\\.edu\\.cn/kali|http\\.kali\\.org/kali|mirrors\\.aliyun\\.com/kali" "$f"; then ' +
+    'cp -f "$f" "/etc/apt/$(basename "$f").bak-ptmirror" 2>/dev/null || true; ' +
+    "sed -i -E 's#https?://(mirrors\\.tuna\\.tsinghua\\.edu\\.cn|http\\.kali\\.org|mirrors\\.aliyun\\.com)/kali#http://mirrors.ustc.edu.cn/kali#g' \"$f\"; " +
+    'echo "[pt] 软件源已自动切到 USTC（原源备份 /etc/apt/$(basename "$f").bak-ptmirror）"; fi; done';
+}
+function ptInstallCmd(pkgs) {
+  const p = String(pkgs || "").trim();
+  const first = (p.split(/\s+/)[0] || "").replace(/[^\w.+-]/g, "");
+  const parts = [
+    `echo "[pt] 安装开始：${p}"`,
+    `echo "[pt] 0/2 检查软件源（tuna 拉 22MB 索引常 2 分钟不动，这里自动换 USTC）"`,
+    ptMirrorSh(),
+    `echo "[pt] 1/2 更新软件源（apt-get update，正常 5–20 秒，下面按行刷新）"`,
+    `timeout 120 apt-get update -o Acquire::http::Timeout=25 -o Acquire::Retries=1 2>&1 | sed -u "s/^/[apt] /" || echo "[pt] 软件源更新超时或失败，改用本地已有索引继续安装"`,
+    `echo "[pt] 2/2 下载并安装 ${p}（下载/解包阶段可能数十秒无新行，属正常）"`,
+    `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::http::Timeout=25 ${p}`,
+    `rc=$?`,
+    `echo "[pt] 安装结束：rc=$rc"`,
+    `if [ "$rc" = "0" ]; then mkdir -p /data; for pkg in ${p}; do grep -qxF "$pkg" /data/kali-packages.list 2>/dev/null || echo "$pkg" >> /data/kali-packages.list; done; echo "[pt] 已登记到 /data/kali-packages.list（容器重建后自动重装）"; fi`,
+  ];
+  if (first) {
+    parts.push(`echo "[pt] 校验：$(command -v ${first} || echo 未找到 ${first}（包名可能是别名，可在工具库刷新查看）)"`);
+  }
+  // 结尾用 test 兜底退出码（不能 exit，否则外层负责打印 __PTM__ 元信息的语句会被跳过）
+  parts.push(`test "$rc" = "0"`);
+  return parts.join("; ");
+}
+
 const MENU_APT = [
-  { n: 1, name: "nmap + whatweb", desc: "端口服务 + Web 指纹（常用）", cmd: "apt install nmap whatweb", kind: "cmd", run: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nmap whatweb" },
-  { n: 2, name: "Web 套件", desc: "ffuf / sqlmap / nuclei", cmd: "apt install ffuf sqlmap nuclei", kind: "cmd", run: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffuf sqlmap nuclei" },
-  { n: 3, name: "信息收集", desc: "subfinder / httpx（Kali 包名 httpx-toolkit）", cmd: "apt install subfinder httpx-toolkit", kind: "cmd", run: "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends subfinder httpx-toolkit" },
+  { n: 1, name: "nmap + whatweb", desc: "端口服务 + Web 指纹（常用）", cmd: "apt install nmap whatweb", kind: "cmd", run: ptInstallCmd("nmap whatweb") },
+  { n: 2, name: "Web 套件", desc: "ffuf / sqlmap / nuclei", cmd: "apt install ffuf sqlmap nuclei", kind: "cmd", run: ptInstallCmd("ffuf sqlmap nuclei") },
+  { n: 3, name: "信息收集", desc: "subfinder / httpx（Kali 包名 httpx-toolkit）", cmd: "apt install subfinder httpx-toolkit", kind: "cmd", run: ptInstallCmd("subfinder httpx-toolkit") },
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
@@ -4563,6 +4648,7 @@ const APP_VERSION = "20261230d348";
 const DEFAULT_CHIPS = [
   { t: "状态", cmd: "status" },
   { t: "渗透", fn: () => printTcMenu("ai") },
+  { t: "Metasploit", cmd: "msf" },
   { t: "任务", cmd: "tasks" },
   { t: "报告", cmd: "reports" },
   { t: "工具", cmd: "tools" },
@@ -4891,16 +4977,18 @@ const TCM = {
     this.clearPick();
     cb(it, itemIdx);
   },
-  actionMenu(title, items) {
+  actionMenu(title, items, opts) {
     this.section(title);
+    if (opts && opts.hint) tcSys(opts.hint, opts.hintCls || "tc-warn");
     const box = el("div", "tc-menu");
     items.forEach((it) => {
-      const b = el("button", "tm-row" + (it.n === 0 ? " tm-back" : ""));
+      const b = el("button", "tm-row" + (it.n === 0 ? " tm-back" : "") + (it.tag ? " has-update" : ""));
       b.type = "button";
       b.innerHTML =
         '<span class="tm-n">[' + it.n + ']</span>' +
         '<span class="tm-name">' + esc(it.name) + "</span>" +
-        (it.desc ? '<span class="tm-desc">' + esc(it.desc) + "</span>" : "");
+        (it.desc ? '<span class="tm-desc">' + esc(it.desc) + "</span>" : "") +
+        (it.tag ? '<span class="tm-tag">' + esc(it.tag) + "</span>" : "");
       b.addEventListener("click", () => { it.run(); setTimeout(focusTcInput, 0); });
       box.appendChild(b);
     });
@@ -5085,6 +5173,8 @@ const TCM = {
       "状态": "status", "仪表盘": "status", "仪表": "status",
       "渗透": "ai", "扫描": "ai", "挖洞": "ai",
       "内网": "intranet", "横向": "intranet", "内网横向": "intranet", "横向渗透": "intranet",
+      "嗅探": "sniff", "抓包": "sniff", "流量嗅探": "sniff", "监听流量": "sniff",
+      "arp": "arp-mitm", "arp劫持": "arp-mitm", "中间人": "arp-mitm", "mitm": "arp-mitm", "arp欺骗": "arp-mitm",
       "主机": "hosts", "运维": "hosts", "权限维持": "hosts", "菜刀": "hosts", "webshell": "hosts", "维护列表": "hosts", "主机运维": "hosts",
       "任务": "tasks", "工具": "tools", "报告": "reports",
       "二次渗透": "followup", "续测": "followup", "复测": "followup", "报告续打": "followup", "续打": "followup",
@@ -5119,6 +5209,8 @@ const TCM = {
         else printTcMenu("ai");
         return true;
       case "intranet": startIntranet(args.join(" ")); return true;
+      case "sniff": startIntranetModule("sniff", args.join(" ")); return true;
+      case "arp-mitm": startIntranetModule("arp-mitm", args.join(" ")); return true;
       case "ask": openAskView(); return true;
       case "hosts": openHostsView(); return true;
       case "settings": this.cmdSettings(args); return true;
@@ -5131,6 +5223,8 @@ const TCM = {
       case "md5": case "hash": case "md5sum": this.cmdMd5(args); return true;
       case "s": case "donate": case "reward": case "tip": this.cmdDonate(); return true;
       case "proxy": case "netproxy": case "vpn": this.cmdProxy(args); return true;
+      case "findings": case "finding": case "ledger": case "台账": this.cmdFindings(args); return true;
+      case "msf": case "metasploit": this.cmdMsf(args); return true;
       default: return false;
     }
   },
@@ -5144,8 +5238,185 @@ const TCM = {
     if (sub === "refresh" || sub === "free") return ProxyView.refreshFree();
     ProxyView.open();
   },
-  runNav(v) {
-    this.wzCancel();
+  // ---- d357：Metasploit（msfrpcd RPC）终端入口，和 AI 的 msf_* 工具共用后端实现 ----
+  async msfTool(name, args) {
+    try {
+      const r = await api("/api/msf/tool", { method: "POST", body: JSON.stringify({ name, args: args || {} }) });
+      if (r && r.ok && r.text) return r.text;
+      return "[MSF] " + ((r && r.error) || "无输出");
+    } catch (e) {
+      return "[MSF] 调用失败：" + (e && e.message ? e.message : e);
+    }
+  },
+  async msfPrint(text) { tcBlock(String(text || "").trim() || "[MSF] 无输出"); },
+  msfKv(args) {
+    const out = {};
+    for (const t of args || []) {
+      const s = String(t);
+      const i = s.indexOf("=");
+      if (i > 0) out[s.slice(0, i).toUpperCase()] = s.slice(i + 1);
+    }
+    return out;
+  },
+  msfSub(args) {
+    const a = (args || []).map((x) => String(x));
+    const sub = (a.shift() || "").toLowerCase();
+    return { sub, a };
+  },
+  async cmdMsf(args) {
+    const { sub, a } = this.msfSub(args);
+    const rest = a.join(" ").trim();
+    this.section("MSF", "Metasploit 框架 · msfrpcd RPC（AI 也会自动调用）");
+    if (!sub || sub === "status") {
+      tcSys("正在检查 Metasploit 环境（首次会按需安装 metasploit-framework，约 1~2 分钟）…");
+      await this.msfPrint(await this.msfTool("msf_status", {}));
+      this.setChips([
+        { t: "搜索模块", cmd: "msf search eternalblue" },
+        { t: "查看模块", cmd: "msf info exploit/windows/smb/ms17_010_eternalblue" },
+        { t: "会话列表", cmd: "msf sessions" },
+        { t: "起监听", cmd: "msf listener windows/x64/meterpreter/reverse_tcp LHOST=127.0.0.1" },
+        { t: "控制台", cmd: "msf console sessions -l" },
+      ]);
+      return;
+    }
+    if (sub === "search") {
+      const q = rest;
+      if (!q) return tcSys("用法：msf search <关键词>，例如 msf search smb");
+      return this.msfPrint(await this.msfTool("msf_search", { query: q }));
+    }
+    if (sub === "info" || sub === "show") {
+      if (!rest) return tcSys("用法：msf info <模块名>，例如 msf info exploit/multi/http/log4shell_header_injection");
+      return this.msfPrint(await this.msfTool("msf_info", { module: rest }));
+    }
+    if (sub === "check") {
+      if (!a.length) return tcSys("用法：msf check <模块名> RHOSTS=1.2.3.4[:端口] [RPORT=443]");
+      const opts = this.msfKv(a);
+      return this.msfPrint(await this.msfTool("msf_check", { module: a[0], options: opts }));
+    }
+    if (sub === "run" || sub === "exploit") {
+      if (!a.length) return tcSys("用法：msf run <模块名> RHOSTS=1.2.3.4 LHOST=.. LPORT=.. [PAYLOAD=..]（需确认）");
+      const mod = a[0];
+      const opts = this.msfKv(a);
+      const go = async () => {
+        this.section("MSF", `执行 ${mod}`);
+        tcSys("正在下发模块并执行，输出会分段回显…");
+        await this.msfPrint(await this.msfTool("msf_run", { module: mod, options: opts, confirm: true }));
+      };
+      if (a.includes("--yes") || a.includes("-y")) return go();
+      this.confirm("确认执行 Metasploit 模块", `模块 ${mod} 会对目标发起真实利用，确认继续？`, go);
+      return;
+    }
+    if (sub === "sessions" || sub === "session") {
+      return this.msfPrint(await this.msfTool("msf_sessions", {}));
+    }
+    if (sub === "shell" || sub === "cmd") {
+      const id = a[0];
+      const cmd = a.slice(1).join(" ");
+      if (!id || !cmd) return tcSys("用法：msf shell <会话ID> <命令>，例如 msf shell 1 whoami");
+      this.section("MSF", `会话 ${id} 执行命令`);
+      return this.msfPrint(await this.msfTool("msf_session_cmd", { session_id: id, command: cmd }));
+    }
+    if (sub === "listener" || sub === "listen") {
+      const l0 = (a[0] || "").toLowerCase();
+      if (!a.length || l0 === "list" || l0 === "status") {
+        return this.msfPrint(await this.msfTool("msf_listener", { action: "list" }));
+      }
+      if (l0 === "stop" || l0 === "kill") {
+        if (!a[1]) return tcSys("用法：msf listener stop <job_id>");
+        return this.msfPrint(await this.msfTool("msf_listener", { action: "stop", job_id: a[1] }));
+      }
+      const opts = this.msfKv(a);
+      const payload = a.find((x) => x.includes("/")) || "linux/x64/meterpreter/reverse_tcp";
+      return this.msfPrint(await this.msfTool("msf_listener", {
+        action: "start", payload, lhost: opts.LHOST || "", lport: opts.LPORT || "",
+      }));
+    }
+    if (sub === "console" || sub === "c") {
+      if (!rest) return tcSys("用法：msf console <msfconsole 命令>，例如 msf console db_status");
+      return this.msfPrint(await this.msfTool("msf_console", { command: rest, wait: 12 }));
+    }
+    if (sub === "install" || sub === "fix") {
+      tcSys("正在安装/修复 Metasploit（apt 走 USTC 源，首次约 1~2 分钟，后续秒级）…");
+      return this.msfPrint(await this.msfTool("msf_status", {}));
+    }
+    tcSys("msf 子命令：status | search <词> | info <模块> | check <模块> RHOSTS=.. | run <模块> RHOSTS=.. | sessions | shell <ID> <命令> | listener <payload> LHOST=.. | console <命令>");
+  },
+  // ---- d358：漏洞台账 / 资产覆盖（AI 用 record_finding 落账，这里人工查看与复测） ----
+  async cmdFindings(args) {
+    const a = (args || []).map((x) => String(x));
+    const sub = (a.shift() || "").toLowerCase();
+    if (!sub || sub === "list" || sub === "show") {
+      this.section("台账", "漏洞台账 · 每条 finding 绑定真实请求/响应与逐字证据");
+      try {
+        const r = await api("/api/findings?all=1");
+        if (!r || !r.ok) return tcSys("[台账] " + ((r && r.error) || "读取失败"));
+        if (!r.items || !r.items.length) {
+          tcSys("暂无落账记录。AI 在测到东西时会自动 record_finding；也可让它把已有证据补录。");
+          return;
+        }
+        const lines = ["| ID | 级别 | 状态 | 复测 | 标题 | 目标 |", "| --- | --- | --- | --- | --- | --- |"];
+        for (const it of r.items.slice(-40)) {
+          lines.push(`| ${it.id} | ${it.severity || "-"} | ${it.status || "-"} | ${it.retest || "未复测"} | ${(it.title || "").slice(0, 40)} | ${it.target || "-"} |`);
+        }
+        tcBlock(lines.join("\n"));
+      } catch (e) {
+        return tcSys("[台账] 读取失败：" + (e && e.message ? e.message : e));
+      }
+      this.setChips([
+        { t: "资产覆盖", cmd: "findings coverage" },
+        { t: "复测已修", cmd: "findings retest F0001 fixed 复测已不复现" },
+        { t: "看报告", cmd: "reports" },
+      ]);
+      return;
+    }
+    if (sub === "coverage" || sub === "cov" || sub === "覆盖") {
+      this.section("台账", "资产覆盖 · 测了什么、没测什么");
+      try {
+        const r = await api("/api/graph/coverage?tid=");
+        if (r && r.ok) tcBlock(String(r.text || "（暂无资产记录）").trim());
+        else tcSys("[台账] " + ((r && r.error) || "读取失败"));
+      } catch (e) {
+        tcSys("[台账] 读取失败：" + (e && e.message ? e.message : e));
+      }
+      return;
+    }
+    if (sub === "retest" || sub === "复测") {
+      const id = a.shift();
+      if (!id) return tcSys("用法：findings retest <编号> <still_reproducible|fixed|cannot_confirm> [说明]");
+      const result = (a.shift() || "").toLowerCase();
+      if (!result) return tcSys("要给出复测结论：still_reproducible / fixed / cannot_confirm");
+      const note = a.join(" ").trim();
+      try {
+        const r = await api(`/api/findings/${encodeURIComponent(id)}/retest`, {
+          method: "POST", body: JSON.stringify({ result, note }),
+        });
+        if (r && r.ok) {
+          tcBlock(`已记录复测：${r.item.id} → ${r.item.retest}（${r.item.status}）\n原始证据保留，复测结论写入历史。`);
+        } else tcSys("[台账] " + ((r && r.error) || "记录失败"));
+      } catch (e) {
+        tcSys("[台账] 记录失败：" + (e && e.message ? e.message : e));
+      }
+      return;
+    }
+    if (sub === "verify" || sub === "验证") {
+      const id = a.shift();
+      if (!id) return tcSys("用法：findings verify <编号> <poe0-3> [证据原文]");
+      const poe = parseInt(a.shift() || "0", 10) || 0;
+      const evidence = a.join(" ").trim();
+      try {
+        const r = await api(`/api/findings/${encodeURIComponent(id)}/verify`, {
+          method: "POST", body: JSON.stringify({ poe, evidence }),
+        });
+        if (r && r.ok) tcBlock(`已更新：${r.item.id} 状态=${r.item.status}，POE=${r.item.poe}`);
+        else tcSys("[台账] " + ((r && r.error) || "更新失败"));
+      } catch (e) {
+        tcSys("[台账] 更新失败：" + (e && e.message ? e.message : e));
+      }
+      return;
+    }
+    tcSys("findings 子命令：findings | findings coverage | findings retest <编号> <结论> [说明] | findings verify <编号> <poe> [证据]");
+  },
+  runNav(v) {    this.wzCancel();
     this.clearPick();
     closeOverlays();
     setNavActive(v);
@@ -5808,7 +6079,7 @@ const TCM = {
     pkg = String(pkg || "").trim();
     if (!pkg) { this.err("用法：tools install <apt 包名或工具名>"); return; }
     tcSys("安装：" + pkg);
-    return tcExecute("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " + pkg);
+    return tcExecute(ptInstallCmd(pkg));
   },
   installCat(n) {
     const c = (toolsData?.categories || [])[n - 1];
@@ -5816,7 +6087,7 @@ const TCM = {
     const pkgs = [...new Set(c.tools.map((t) => t.pkg).filter(Boolean))];
     if (!pkgs.length) { this.err("该分类没有可安装包。"); return; }
     this.confirm("安装本类工具", "将通过 apt 安装「" + c.name + "」全部 " + pkgs.length + " 个包，继续？", () => {
-      tcExecute("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " + pkgs.join(" "))
+      tcExecute(ptInstallCmd(pkgs.join(" ")))
         .then(() => loadTools().catch(() => {}));
     });
   },
@@ -5992,17 +6263,24 @@ const TCM = {
       passwd: () => this.wizPasswd(), password: () => this.wizPasswd(),
     };
     if (map[sub]) return map[sub]();
+    // d355：设置菜单里直接标出「有新版本」，并给一行可照做的引导。
+    // 之前只有左侧导航/设置卡片上有个红点，进到终端菜单这一步看不出哪个入口能升级。
+    const _upd = readUpdateDotCache() || {};
+    const hasUpd = !!(_upd.on && _upd.latest);
     this.actionMenu("SETTINGS 设置 · 输序号或点行", [
       { n: 1, name: "AI 提供商与密钥", desc: "厂商 / Base URL / 模型 / API Key / 连接测试", run: () => this.wizAi() },
       { n: 2, name: "授权白名单", desc: "增删目标，白名单内全权免确认", run: () => this.wizAllow() },
       { n: 3, name: "扫描偏好", desc: "档位 / Web 检查 / 漏洞脚本 / AI 总结", run: () => this.wizScanPref() },
       { n: 4, name: "邮件通知", desc: "SMTP / 收件人 / 附件 / 测试邮件", run: () => this.wizMail() },
       { n: 5, name: "电话通知（SIP）", desc: "SIP 服务器 / 分机 / 被叫号码 / 测试呼叫", run: () => this.wizCall() },
-      { n: 6, name: "系统更新", desc: "检查 / 更新 / 强制重装 / 备份回滚", run: () => this.cmdUpdate([]) },
+      { n: 6, name: "系统更新", desc: "检查 / 更新 / 强制重装 / 备份回滚", run: () => this.cmdUpdate([]), tag: hasUpd ? "有新版本 " + _upd.latest : "" },
       { n: 7, name: "意见反馈", desc: "分类 / 内容 / 联系方式，提交给站长", run: () => this.wizFeedback() },
       { n: 8, name: "锁屏 / 登录安全", desc: "修改密码、闲置自动锁屏、立即锁屏、退出登录", run: () => this.wizPasswd() },
       { n: 0, name: "返回终端", run: () => this.defaultChips() },
-    ]);
+    ], hasUpd ? {
+      hint: `发现新版本 ${_upd.latest}（当前 ${_upd.current || "较低版本"}）：按 [6] 进入系统更新 → 立即更新；`
+        + "也可直接输入 update now。升级期间服务自动重启约 10 秒，任务数据与配置不受影响。",
+    } : null);
   },
   async wizAi() {
     const cfg = await api("/api/config");
@@ -6523,12 +6801,16 @@ async function tcExecute(raw) {
     const s = Math.floor(ms / 1000);
     return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
   };
+  const isApt = /apt(-get)?\s+(update|install)|dpkg\s+-i|aptitude/.test(cmd);
   const tickRun = () => {
     if (TC.stopping) return;
     const st = $("tc-state");
     if (st) {
-      st.textContent = "执行中 " + fmtRun(Date.now() - runT0) + " · 实时输出中，无输出多为扫描";
-      st.title = "命令正在执行：输出会实时滚动；长时间没有新内容通常是工具在扫描或计算（如 whatweb -a 3 约 1–2 分钟），可点「中断」或按 Ctrl+C";
+      st.textContent = "执行中 " + fmtRun(Date.now() - runT0) +
+        (isApt ? " · 安装中（下载/解包阶段可能数十秒无新行）" : " · 实时输出中，无输出多为扫描");
+      st.title = isApt
+        ? "apt 安装：软件源更新与包下载会逐行输出，dpkg 解包阶段可能数十秒无新行，属正常；可点「中断」或按 Ctrl+C"
+        : "命令正在执行：输出会实时滚动；长时间没有新内容通常是工具在扫描或计算（如 whatweb -a 3 约 1–2 分钟），可点「中断」或按 Ctrl+C";
     }
   };
   tickRun();
@@ -6815,14 +7097,19 @@ function dismissWelcome() { const w = $("tc-welcome"); if (w) w.remove(); }
 function buildMenuEl(items, title) {
   const wrap = el("div", "tc-menu");
   if (title) wrap.appendChild(el("div", "tm-title-h", title));
+  // d355：根菜单「设置」行也标“有新版本”，客户在首页就能看到该点哪一项。
+  const _u = (typeof readUpdateDotCache === "function" && readUpdateDotCache()) || {};
+  const updTag = _u.on && _u.latest ? "有新版本 " + _u.latest : "";
   items.forEach((it) => {
-    const row = el("button", "tm-row" + (it.kind === "back" ? " tm-back" : ""));
+    const tag = it.cmd === "settings" ? updTag : "";
+    const row = el("button", "tm-row" + (it.kind === "back" ? " tm-back" : "") + (tag ? " has-update" : ""));
     row.type = "button";
     row.innerHTML =
       `<span class="tm-n">[${it.n}]</span>` +
       `<span class="tm-name">${esc(it.name)}</span>` +
       `<span class="tm-desc">${esc(it.desc || "")}</span>` +
-      `<span class="tm-cmd">${esc(it.cmd || "")}</span>`;
+      `<span class="tm-cmd">${esc(it.cmd || "")}</span>` +
+      (tag ? `<span class="tm-tag">${esc(tag)}</span>` : "");
     row.title = it.run || it.cmd || "";
     row.addEventListener("click", () => {
       selectMenuItem(it.n);
@@ -6843,6 +7130,9 @@ function menuViewData(view) {
   if (view === "ai") {
     return { items: MENU_AI, title: "[AI] 自动渗透测试 · 打法 / 爆破 / 向导 / 侦察工具 · 点击或输序号，0 返回" };
   }
+  if (view === "intranet") {
+    return { items: MENU_INTRANET, title: "[内网横向] 横向本体 / 流量嗅探 / ARP 劫持 · 点击或输序号，0 返回" };
+  }
   return { items: MENU_ROOT, title: "[MENU] 常用操作 · 点击或输入序号回车" };
 }
 function renderTcMenuInto(box, view) {
@@ -6851,7 +7141,7 @@ function renderTcMenuInto(box, view) {
   box.innerHTML = "";
   box.appendChild(buildMenuEl(data.items, data.title));
   TC.menuItems = data.items;
-  TC.menuView = view === "apt" ? "apt" : view === "brute" ? "brute" : view === "ai" ? "ai" : "root";
+  TC.menuView = view === "apt" ? "apt" : view === "brute" ? "brute" : view === "ai" ? "ai" : view === "intranet" ? "intranet" : "root";
   if (typeof TCM !== "undefined" && TCM.clearPick) TCM.clearPick();
 }
 function printTcMenu(view) {
@@ -6864,7 +7154,7 @@ function printTcMenu(view) {
   box.appendChild(buildMenuEl(data.items, data.title));
   flow.appendChild(box);
   TC.menuItems = data.items;
-  TC.menuView = view === "apt" ? "apt" : view === "brute" ? "brute" : view === "ai" ? "ai" : "root";
+  TC.menuView = view === "apt" ? "apt" : view === "brute" ? "brute" : view === "ai" ? "ai" : view === "intranet" ? "intranet" : "root";
   // d42：编号子菜单（AI 打法/爆破/APT/返回）与 TCM 列表选择互斥，清掉残留 pick，避免数字被旧列表截走。
   if (typeof TCM !== "undefined" && TCM.clearPick) TCM.clearPick();
   tcScroll();
@@ -6878,6 +7168,7 @@ function selectMenuItem(n) {
   if (it.kind === "apt") { dismissWelcome(); if (typeof TCM !== "undefined" && TCM.cmdTools) TCM.cmdTools(); else printTcMenu("root"); return; }
   if (it.kind === "brute") { dismissWelcome(); printTcMenu("brute"); return; }
   if (it.kind === "ai") { dismissWelcome(); printTcMenu("ai"); return; }
+  if (it.kind === "submenu") { dismissWelcome(); printTcMenu(it.view || "root"); return; }
   if (it.kind === "menu") { tcClearAll(); return; }
   if (it.kind === "help") { tcExecute("help"); return; }
   if (it.kind === "view") { switchView(it.view); return; }
@@ -6886,17 +7177,35 @@ function selectMenuItem(n) {
   // d41：返回/子菜单等不走 tcExecute 的分支也把焦点带回输入框。
   setTimeout(focusTcInput, 0);
 }
-/* 内网横向专项：终端菜单[2]、左侧导航「内网」、命令 intranet [目标] 共用；无目标进入输入等待。 */
+/* 内网横向专项：终端菜单[2]、左侧导航「内网」、命令 intranet [目标] 共用；无目标先进子菜单。
+   d358：菜单[2] 变成「内网横向」子菜单（横向本体 / 流量嗅探 / ARP 劫持），命令 `intranet <目标>` 仍可直接开跑横向本体。 */
+const INTRANET_PRESETS = ["intranet", "sniff", "arp-mitm"];
+function intranetMenuItem(preset) {
+  return (MENU_INTRANET || []).find((x) => x && x.kind === "agent" && x.agent && x.agent.preset === preset)
+    || MENU_ROOT.find((x) => x && x.kind === "agent" && x.agent && x.agent.preset === preset);
+}
 function startIntranet(target) {
-  const it = MENU_ROOT.find((x) => x && x.kind === "agent" && x.agent && x.agent.preset === "intranet");
-  if (!it) { tcBlock("未找到「内网横向渗透测试」专项配置（catalog 缺少 intranet 预设），请检查技能目录后刷新。"); return; }
+  const t = (target || "").trim();
+  if (t) {
+    const it = intranetMenuItem("intranet");
+    if (!it) { tcBlock("未找到「内网横向渗透测试」专项配置（catalog 缺少 intranet 预设），请检查技能目录后刷新。"); return; }
+    launchAiFromTerminal(it, t);
+    return;
+  }
+  dismissWelcome();
+  printTcMenu("intranet");
+}
+/* 嗅探 / ARP 劫持同样以入口主机为跳板，走同一条选主机流程。 */
+function startIntranetModule(preset, target) {
+  const it = intranetMenuItem(preset);
+  if (!it) { tcBlock("未找到专项配置（catalog 缺少 " + preset + " 预设），请检查技能目录后刷新。"); return; }
   const t = (target || "").trim();
   if (t) launchAiFromTerminal(it, t);
   else startUrlPending(it);
 }
 function startUrlPending(it) {
-  // 内网横向：先看维护列表库（VShell）有没有已确认主机，选一台作入口/跳板。
-  if (it && it.agent && it.agent.preset === "intranet") return startIntranetPick(it);
+  // 内网横向 / 嗅探 / ARP 劫持：先看维护列表库（VShell）有没有已确认主机，选一台作入口/跳板。
+  if (it && it.agent && INTRANET_PRESETS.indexOf(it.agent.preset) >= 0) return startIntranetPick(it);
   return enterTargetPending(it);
 }
 function enterTargetPending(it) {
@@ -6962,8 +7271,8 @@ function handleHostPick(v, pending) {
     const h = hosts[idx];
     TC.pending = null;
     updateTcPrompt();
-    tcSys("▶ 已选择入口主机：" + h.name + "（" + (h.host || h.ws_url || h.shell_id) + "），启动内网横向…");
-    launchAiFromTerminal(it, buildIntranetTarget(h));
+    tcSys("▶ 已选择入口主机：" + h.name + "（" + (h.host || h.ws_url || h.shell_id) + "），启动" + (it.name || "专项") + "…");
+    launchAiFromTerminal(it, buildIntranetTarget(h, it.agent && it.agent.preset));
     return;
   }
   TC.pending = null;
@@ -6971,16 +7280,27 @@ function handleHostPick(v, pending) {
   tcSys("▶ 按手动目标启动：" + s);
   launchAiFromTerminal(it, s);
 }
-function buildIntranetTarget(h) {
+function buildIntranetTarget(h, preset) {
+  const p = preset || "intranet";
   const addr = h.host || h.ws_url || h.shell_id || "";
   const kind = (typeof HostUI !== "undefined" && HostUI.kindCn) ? HostUI.kindCn(h.kind) : h.kind;
   const parts = [
     "【内网横向·入口主机】host_id=" + h.id,
     "名称=" + h.name + "；类型=" + kind + "；通道=" + (h.channel === "temp" ? "临时" : "正规") + "；地址=" + addr,
   ];
+  if (h.via) parts.push("跳板=" + h.via);
   if (h.port) parts.push("端口=" + h.port);
   if (h.username) parts.push("用户=" + h.username);
   if (h.customer) parts.push("客户=" + h.customer);
+  if (p === "sniff") {
+    parts.push("本次动作=流量嗅探 / 抓包取证：入口主机应位于目标所在二层广播域（双网卡/内网侧网卡），"
+      + "优先用 host_exec 在该机抓包并落盘，限时限额，结束立即停止抓包并回收证据文件；"
+      + "只解析授权目标相关会话，敏感内容只留摘要与哈希线索，不原文抄进客户报告。");
+  } else if (p === "arp-mitm") {
+    parts.push("本次动作=ARP 劫持 / 二层中间人：仅对授权目标与其网关做定向 ARP 欺骗，必须开启 IP 转发做双向中转保证不断网，"
+      + "设抓包时长上限（默认 5 分钟，最长 15 分钟）与速率限制，结束必须用正确 ARP 值还原被欺骗主机的 ARP 表并核验连通性恢复；"
+      + "禁止对生产核心、OT/医疗/打印等特殊网段做欺骗，禁止长期驻留；解析到的凭据原样记录来源与权限，报告写清影响与还原过程。");
+  }
   parts.push("该主机是已入库的入口/跳板（AI 登记已自动激活），凭据由控制台加密保管；请优先用 host_exec 工具在该机本地执行内网发现与横向（不要索要明文密码），从其可达网段开始；授权范围以白名单或指定 CIDR 为准。");
   return parts.join("；");
 }
@@ -7122,6 +7442,9 @@ function renderWelcome() {
       '<div class="tc-quick" id="tc-quick"></div>' +
     "</div>";
   renderTerminalLogo($("tc-logo"));
+  // d355：终端欢迎区直接挂一条“有新版本 → 点这里升级”，客户不用自己猜红点在哪。
+  const _u = readUpdateDotCache() || {};
+  if (_u.on && _u.latest) ensureUpdateTip(_u.latest);
   renderTcMenuInto($("tc-menu"), "root");
   renderQuick();
 }
@@ -7272,8 +7595,7 @@ function renderSideTools(cats, installed, total) {
       } else {
         const ins = el("button", "st-btn install", "安装");
         ins.type = "button";
-        ins.addEventListener("click", () => tcExecute(
-          `apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${t.pkg}`));
+        ins.addEventListener("click", () => tcExecute(ptInstallCmd(t.pkg)));
         acts.appendChild(ins);
       }
       row.appendChild(acts);
@@ -7522,7 +7844,7 @@ const HostUI = {
         : `<button type="button" class="btn mini" data-act="select" data-id="${h.id}">打开</button>`;
       return `<div class="host-item ${h.id === this.currentId ? "sel" : ""} ${h.status === "pending" ? "is-pending" : ""}" data-act="select" data-id="${h.id}">
         <div class="hi-top"><span class="hi-dot ${dot}"></span><b title="${this.esc(h.name)}">${this.esc(h.name)}</b>
-          <span class="tag">${this.kindCn(h.kind)}</span>${h.channel === "temp" ? '<span class="tag tag-warn">临时</span>' : ""}</div>
+          <span class="tag">${this.kindCn(h.kind)}</span>${h.channel === "temp" ? '<span class="tag tag-warn">临时</span>' : ""}${h.via ? '<span class="tag">经跳板</span>' : ""}</div>
         <div class="hi-target mono" title="${this.esc(target)}">${this.esc(target)}</div>
         <div class="hi-sub"><span>${this.esc(h.customer || "未填客户")}</span><span>${this.statusCn(h.status)}</span></div>
         <div class="hi-actions">${actions}</div>
@@ -7741,6 +8063,7 @@ const HostUI = {
       ["通道类型", this.kindCn(c.kind)],
       ["通道性质", c.channel === "temp" ? "临时通道（维护后需清理）" : "正规运维通道（客户授权）"],
       ["主机地址", c.host || "—"],
+      ["跳板（via）", c.via ? c.via : "未设置（内网主机建议设置，host_exec 会经跳板隧道）"],
       ["端口", c.port || (c.kind === "ssh" ? 22 : c.kind === "winrm" ? 5985 : "—")],
       ["用户名", c.username || "—"],
       ["登录密码", c.has_password ? "已设置（加密存储，不回显）" : "未设置"],
@@ -9012,10 +9335,77 @@ const NoviceUI = {
     this.addUser(text);
     const mt = text.match(NV_TARGET_RE);
     const verb = /(测|扫描|渗透|挖|漏洞|爆破|攻击|nmap|sqlmap|查一下|看看|帮我|打|验证|检测)/i.test(text);
+    // d358：无障碍也能走内网横向——只要话里带「内网/横向/跳板」，就先列维护列表里的入口主机。
+    if (!mt && /(内网|横向|跳板|打内网|穿透内网|维护列表)/.test(text)) {
+      await this.startIntranetFlow(text);
+      return;
+    }
     const rest = text.replace(NV_TARGET_RE, "").replace(/[\s，。,.!?！？:：、~～\-]/g, "");
     const short = rest.length <= 6;
     if (mt && (verb || short)) await this.startPentest(mt[0]);
     else await this.askQa(text);
+  },
+
+  /* d358：无障碍内网横向——列出维护列表里的已确认主机，点一台即以其为入口启动。 */
+  async startIntranetFlow(raw) {
+    const tip = this.addAi("正在读取维护列表里的已确认入口主机…");
+    let hosts = [];
+    try {
+      const r = await api("/api/hosts?status=active");
+      hosts = (r && r.hosts) || [];
+    } catch (e) {
+      tip.bubble.textContent = "维护列表读取失败：" + (e && e.message ? e.message : "未知错误") + "。可先切到专业模式查看。";
+      return;
+    }
+    if (!hosts.length) {
+      tip.bubble.textContent = "维护列表里还没有「已确认」的主机。请先让 AI 打一轮拿到 SSH/Webshell 并确认入库，再来做横向；也可以直接告诉我内网网段（如 172.29.0.0/24），我按普通目标处理。";
+      return;
+    }
+    tip.bubble.textContent = "选一台作为内网入口/跳板（点一下就开始横向）：";
+    const box = document.createElement("div");
+    box.className = "nv-hosts";
+    box.style.display = "flex";
+    box.style.flexWrap = "wrap";
+    box.style.gap = "8px";
+    box.style.marginTop = "8px";
+    hosts.forEach((h) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn ghost sm";
+      const addr = h.host || h.ws_url || h.shell_id || "-";
+      b.textContent = (h.name || h.id) + "（" + addr + (h.username ? " · " + h.username : "") + "）";
+      b.addEventListener("click", () => this.startIntranetWithHost(h));
+      box.appendChild(b);
+    });
+    tip.bubble.appendChild(box);
+    this.scroll();
+  },
+
+  async startIntranetWithHost(h) {
+    const addr = h.host || h.ws_url || h.shell_id || "";
+    const wait = this.addAi("已选入口主机 " + (h.name || h.id) + "（" + addr + "），正在启动内网横向…");
+    try {
+      const skills = (typeof AI_DEFAULT_SKILLS !== "undefined" && Array.isArray(AI_DEFAULT_SKILLS)) ? AI_DEFAULT_SKILLS : [];
+      const prompt = "以已入库的入口主机为跳板做内网横向：先用 host_exec 在该机本地做存活与端口发现（不要索要明文密码，凭据由控制台保管），"
+        + "再按发现结果做凭据复用、横向与提权，拿到权限后登记维护列表，最后出报告并写清横向路径。";
+      const chat = await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          target: buildIntranetTarget(h),
+          prompt,
+          skills,
+          preset: "intranet",
+          tier: "deep",
+        }),
+      });
+      const tid = chat.task_id;
+      if (!tid) { wait.bubble.textContent = "启动失败：未返回任务编号。"; return; }
+      wait.bubble.textContent = "已按深度模式启动内网横向任务 " + tid + "，进度见下方。";
+      const card = this.createTaskCard(tid, addr || (h.name || "内网横向"));
+      this.subscribe(tid, card);
+    } catch (e) {
+      wait.bubble.textContent = "启动失败：" + (e && e.message ? e.message : "未知错误");
+    }
   },
 
   async askQa(message) {
@@ -9287,6 +9677,7 @@ const NoviceUI = {
         case "tool.output": ui.log(String(data.chunk || data.output || "").replace(/\s+$/, "")); break;
         case "tool.result": if (data.error) ui.log("✗ " + String(data.error).slice(0, 200)); break;
         case "tool.blocked": ui.log("⛔ 已拦截：" + (data.reason || data.command || "")); break;
+        case "allowlist.auto": ui.log("✅ 自动加白：" + (data.host || data.target || "")); break;
         case "tool.error": ui.log("✗ 工具错误：" + (data.error || "")); break;
         case "host.active":
         case "host.pending":

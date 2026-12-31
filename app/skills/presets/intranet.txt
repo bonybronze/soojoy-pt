@@ -7,7 +7,7 @@
 - 确认 Kali 实际网络位置：`ip -br address`、`ip route`、`cat /etc/resolv.conf`、`nmap --iflist`、`ip route get <授权IP>`。Docker 容器默认不在物理办公内网，可能只有 NAT/容器网段；若到目标网段不可达（无路由/超时/ICMP 不通但 TCP 也不通），不要把“扫不到”当成“无资产”，要在报告明确“当前执行器不可达目标内网”，并给出在跳板机/内网主机上执行的等价命令与产物回收方式。
 - 所有扫描限速率、限并发、限端口、设主机超时；禁止 DoS、暴力打满、删改/加密业务数据、关机、批量改域账号密码或写破坏性 GPO；长期驻留后门、清日志、横向破坏仅在授权明确要求时做，且结束时清理自己创建的监听/隧道/临时文件。
 
-- 【入口主机 / VShell 跳板】若任务目标带【内网横向·入口主机】（host_id=...），说明用户已在维护列表库（VShell）确认一台入口/跳板。优先调用 `host_exec`（参数 host_id + command）在该机本地执行发现与横向命令（`ip -br addr`、`ip route`、`whoami`、`hostname`、`arp -a`、`ss -tlnp`/`netstat -ano`、对本机可达网段做轻量端口探测）：跳板本地执行可获得 ARP/广播/UDP 与完整 nmap 能力，优于经 Kali 代理。需要从 Kali 容器访问其内网时，再用 `ssh -D`/`ssh -L` 或 chisel/gost 建 SOCKS/端口转发（proxychains 仅支持 TCP，nmap 用 `-sT -Pn`，优先 netexec/impacket/evil-winrm 等原生支持代理的工具）。host_exec 对 WinRM/反弹会话类型可能只返回引导信息，此时按第 0 节在 Kali 侧建通道，或请用户在该主机终端执行后回贴输出。每进入一台新主机，若拿到可复用凭据/webshell，调用 `register_access` 登记（d334 起自动入库激活，不要重复登记）。
+- 【入口主机 / VShell 跳板】若任务目标带【内网横向·入口主机】（host_id=...），说明用户已在维护列表库（VShell）确认一台入口/跳板。优先调用 `host_exec`（参数 host_id + command）在该机本地执行发现与横向命令（`ip -br addr`、`ip route`、`whoami`、`hostname`、`arp -a`、`ss -tlnp`/`netstat -ano`、对本机可达网段做轻量端口探测）：跳板本地执行可获得 ARP/广播/UDP 与完整 nmap 能力，优于经 Kali 代理。需要从 Kali 容器访问其内网时，再用 `ssh -D`/`ssh -L` 或 chisel/gost 建 SOCKS/端口转发（proxychains 仅支持 TCP，nmap 用 `-sT -Pn`，优先 netexec/impacket/evil-winrm 等原生支持代理的工具）。host_exec 对 WinRM/反弹会话类型可能只返回引导信息，此时按第 0 节在 Kali 侧建通道，或请用户在该主机终端执行后回贴输出。每进入一台新主机，若拿到可复用凭据/webshell，调用 `register_access` 登记（d334 起自动入库激活，不要重复登记）；**内网主机登记必须带 `via=<入口主机 host_id>`**，控制台到内网无路由，带 via 后 host_exec 会经入口主机隧道执行，不带就会直连超时。
 
 ## 1. 资产发现（不依赖 ping，分阶段）
 - 离线展开范围：`nmap -sL -n -iL /data/recon/scope.txt --excludefile /data/recon/excluded.txt -oN /data/recon/targets.txt`。

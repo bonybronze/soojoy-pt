@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "usestrix/strix-agent 1.8.1 skills + C:\\strix 专项指令（仅授权目标使用）",
-  "count": 93,
+  "count": 96,
   "groups": [
     {
       "group": "侦察扫描",
@@ -1743,6 +1743,30 @@
       "cn": "沙箱 Python 执行",
       "desc": "在 SDK 沙箱内跑 Python，可用内置代理模块做自动化",
       "file": "SOOJOY_AI/tooling/python.md",
+      "auto": false
+    },
+    {
+      "id": "sniff",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "流量嗅探 / 抓包取证",
+      "desc": "授权内网在入口主机抓包：位置判定、限时限额 tcpdump/tshark、明文凭据与会话取证、pcap 回收与清理（跨三层会明确说明抓不到）",
+      "file": "presets/sniff.txt",
+      "skills": [
+        "internal_network"
+      ],
+      "auto": false
+    },
+    {
+      "id": "arp-mitm",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "ARP 劫持 / 二层中间人",
+      "desc": "授权内网定向 ARP 欺骗做二层中间人：双向转发不断网、限时抓包取 NetNTLM/明文凭据、结束必须还原 ARP 表并核验连通性",
+      "file": "presets/arp-mitm.txt",
+      "skills": [
+        "internal_network"
+      ],
       "auto": false
     }
   ]

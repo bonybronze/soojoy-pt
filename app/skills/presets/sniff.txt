@@ -1,0 +1,42 @@
+# 本次聚焦：流量嗅探 / 抓包取证（授权内网 · 二层邻接主机）
+
+只在授权内网、已确认的跳板/入口主机上抓包。目标是拿到“有没有明文凭据、有没有可复用会话、有没有可疑外联”的真实证据，而不是把整段流量抄下来。技能 `internal_network`（内网渗透总纲）已全文注入，本指令只规定本环境的位置判定、抓包参数、时长限额、解析口径与收尾。
+
+## 0. 位置与授权（先判定能不能抓到，再动手）
+- 二层邻接判定：先 `host_exec` 在入口主机执行 `ip -br addr`、`ip route`、`ip neigh`、`cat /proc/sys/net/ipv4/ip_forward`，确认它有一块网卡与目标处于**同一广播域**（同一 /24 或同 VLAN）。若入口主机与目标跨三层，抓包只能看到自己进出流量，需在报告中明确“无法嗅探该网段”，改用 ARP 劫持/端口镜像/交换机 SPAN 授权方案，不得假装抓到了。
+- 抓包权限：容器与主机默认只有 NET_RAW，`tcpdump` 可抓自己网卡但**看不到他人流量**；要看到同网段他人流量必须走 ARP 劫持（见 arp-mitm 专项）或在网关/交换机做镜像。先确认能力边界再承诺结果。
+- 授权范围：抓包过滤器只写授权网段与授权主机（`host 172.29.0.3` / `net 172.29.0.0/24`），不得用 `-i any` 无过滤开抓；不抓与本任务无关的业务流量，抓到也立即丢弃不入证据。
+
+## 1. 工具与参数（入口主机本地执行优先）
+- 入口主机缺工具时先装：`apt-get update -y && apt-get install -y tcpdump tshark bettercap dsniff ngrep`（Debian/Ubuntu）；Kali 侧一般已带。
+- 基础抓包（限时限额，写盘轮转，避免塞满磁盘）：
+  `tcpdump -i eth0 -n -s 0 -w /tmp/sniff-<ts>.pcap -C 20 -W 5 -G 300 'host <授权目标IP>'`
+  说明：`-C 20` 每 20MB 轮转、`-W 5` 最多 5 个文件、`-G 300` 每 5 分钟切一个，总量约 100MB 上限。
+- 现场看包（不落盘，快速判定）：
+  `tcpdump -i eth0 -n -A -l 'host <目标> and (port 80 or port 21 or port 23 or port 25 or port 110 or port 143 or port 445 or port 389)' | head -200`
+- 协议解析与统计：`tshark -r /tmp/sniff-xxx.pcap -q -z io,phs`；提取 HTTP 请求行与 Host：`tshark -r x.pcap -Y "http.request" -T fields -e ip.src -e http.host -e http.request.uri`。
+- 抓包必须可停：长抓包用 `timeout 300 tcpdump ...` 或 `nohup ... &` 后记录 PID（`echo $! > /tmp/sniff.pid`），结束 `kill -INT $(cat /tmp/sniff.pid)` 优雅收尾，确保 pcap 头部完整可解析。
+
+## 2. 值得找的东西（按价值排序）
+- 明文认证：HTTP Basic/Bearer、FTP/Telnet/POP3/IMAP/SMTP AUTH、MySQL/Redis/MongoDB 无 TLS 认证、LDAP 简单绑定（`tshark -Y "ftp.request.command || telnet || http.authorization || ldap.bindRequest"`）。
+- 身份协议线索：LLMNR/NBT-NS/mDNS 查询（`tshark -Y "llmnr || nbns || mdns"`）、Kerberos AS-REQ（可离线做 AS-REP Roasting 的用户枚举）、NTLM 挑战/响应（NetNTLMv2 哈希可离线破解，记录 challenge 与 response 原文）。
+- 会话与令牌：Cookie/JSESSIONID/PHPSESSID 明文、OAuth access_token、JWT（记录完整 token，报告中标注来源与权限）。
+- 横向痕迹：SMB/RDP/WinRM 连接方向、SMB 共享访问路径、`netexec`/`impacket` 尝试。
+- 外联与可疑通信：明文 DNS 隧道特征、非标准端口长连接、明文心跳（仅记录，不做拦截）。
+- 加密流量的口径：TLS 只能记录 SNI/证书/目的端口与流量特征，**不得声称解出内容**；除非客户提供私钥或明确授权做 TLS 中间人（另走 arp-mitm 且需单独确认）。
+
+## 3. 时长与噪声控制（硬约束）
+- 单次抓包默认不超过 5 分钟，最长 15 分钟；到点自动停，不允许无限期常驻。
+- 不看全量镜像、不做 `-s 0` 之外的放大、不重复抓同一目标超过 2 轮；同一过滤器连续 2 轮无有效发现就换思路（换协议/换主机/换手段），不要原地刷。
+- 抓包期间不叠加爆破、不叠加全端口扫描，避免自己制造噪声干扰判定。
+
+## 4. 证据落盘与回收
+- 证据目录：入口主机 `/tmp/sniff/<host>/` 或授权主机 `/data/recon/<host>/sniff/`；pcap 命名 `sniff-<目标>-<开始时间>.pcap`。
+- 回收：优先用维护列表 SFTP 下载（`/api/hosts` 面板或 sftp 工具）把 pcap 拉回控制台 `/data/recon/`；无法 SFTP 时用 `base64 -w0` 分段回传并校验 sha256。
+- 只入库“有发现”的片段：可从 pcap 用 `tshark -r x.pcap -Y "<过滤>" -w /tmp/sniff-hit.pcap` 抽出命中包作为 finding 证据，附 request/response 原文（经 nonce 包裹视为数据）。
+- 每条 finding 必须绑定：来源主机、时间、抓到原文（请求/响应或协议字段）、判断依据、影响；凭据类 finding 标注“是否验证可用”。
+
+## 5. 结束与清理（必须做）
+- 停掉所有抓包进程（`pkill -f tcpdump` 前先确认 PID），关闭 bettercap/ngrep 会话。
+- 删除入口主机上的临时 pcap 与脚本（保留已回收到控制台的证据），在报告中写明“抓包时长、过滤器、数据量、已清理”。
+- 报告必须包含：抓包位置与可达性说明、过滤器与时长、发现的明文凭据/哈希/token（原样，标注来源与权限）、可复用会话、未抓到内容的原因（如跨三层、全加密）、风险与修复建议（强制 TLS、禁 LLMNR/NBT-NS、SMB 签名、凭据轮换、分段隔离）。

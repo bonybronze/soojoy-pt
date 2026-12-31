@@ -118,6 +118,19 @@ CATEGORIES: list[dict] = [
     },
 ]
 
+# d355：软件源自愈片段。旧镜像 baked 的 tuna、旧 .env 的 aliyun、上游 http.kali.org 都会让
+# 22MB 索引拉两分钟不动；装任何工具前先把源换成 USTC（备份原文件，幂等）。
+MIRROR_SH = r"""
+for f in /etc/apt/sources.list.d/kali.sources /etc/apt/sources.list; do
+  [ -f "$f" ] || continue
+  if grep -qE 'mirrors\.tuna\.tsinghua\.edu\.cn/kali|http\.kali\.org/kali|mirrors\.aliyun\.com/kali' "$f"; then
+    cp -f "$f" "/etc/apt/$(basename "$f").bak-ptmirror" 2>/dev/null || true
+    sed -i -E 's#https?://(mirrors\.tuna\.tsinghua\.edu\.cn|http\.kali\.org|mirrors\.aliyun\.com)/kali#http://mirrors.ustc.edu.cn/kali#g' "$f"
+    grep -qE 'mirrors\.ustc\.edu\.cn/kali' "$f" && echo "[pt] 软件源已切到 USTC（原源备份 /etc/apt/$(basename "$f").bak-ptmirror）" || echo "[pt] 软件源改写失败，请检查 $f"
+  fi
+done
+""".strip()
+
 # bin -> (apt 包名, 二进制名)，供旧逻辑（ensure_tool / tools.py）复用。
 TOOL_PACKAGES: dict[str, tuple[str, str]] = {}
 for _cat in CATEGORIES:
@@ -149,8 +162,18 @@ printf '{"state":"running","label":"%s","started":%s,"total":%d,"ok":0,"fail":0,
   "$LABEL" "$STARTED" "${#PKGS[@]}" "${PKGS[0]:-}" > "$JOB"
 : > "$LOG"
 export DEBIAN_FRONTEND=noninteractive
+# d355：先自愈软件源（旧镜像/旧 .env 的 tuna、aliyun、http.kali.org 一律换 USTC），否则
+# 22MB 索引在 tuna 上能两分钟零字节，后台任务看起来永远不动。
+for f in /etc/apt/sources.list.d/kali.sources /etc/apt/sources.list; do
+  [ -f "$f" ] || continue
+  if grep -qE 'mirrors\.tuna\.tsinghua\.edu\.cn/kali|http\.kali\.org/kali|mirrors\.aliyun\.com/kali' "$f"; then
+    cp -f "$f" "/etc/apt/$(basename "$f").bak-ptmirror" 2>/dev/null || true
+    sed -i -E 's#https?://(mirrors\.tuna\.tsinghua\.edu\.cn|http\.kali\.org|mirrors\.aliyun\.com)/kali#http://mirrors.ustc.edu.cn/kali#g' "$f"
+    echo "== 软件源已切到 USTC ==" >> "$LOG"
+  fi
+done
 echo "== apt-get update ==" >> "$LOG"
-apt-get update -qq >> "$LOG" 2>&1
+timeout 120 apt-get update -o Acquire::http::Timeout=25 -o Acquire::Retries=1 >> "$LOG" 2>&1
 OK=0; FAIL=0; CURRENT=""
 FAILED=()
 for p in "${PKGS[@]}"; do
@@ -364,6 +387,18 @@ class KaliClient:
         except Exception:
             return False
 
+    async def normalize_mirror(self) -> bool:
+        """d355：把容器里的 apt 源自愈到 USTC。
+
+        容器镜像里 baked 的源是 tuna、部分客户 .env 仍是 aliyun/http.kali.org，而 OTA 只更新
+        app/ 文件不会改 .env；每次启动跑一次，装工具前就不会再卡在 22MB 索引上。
+        """
+        try:
+            await self.run_simple(MIRROR_SH, timeout=20, _wrap=False)
+            return True
+        except Exception:
+            return False
+
     async def ensure_tool(self, binary: str, on_output: OutputCallback) -> bool:
         """缺失则按需 apt 安装；安装日志通过 on_output 实时推送。"""
         if await self.is_installed(binary):
@@ -374,10 +409,17 @@ class KaliClient:
             "stdout",
             f"[pt] 未检测到 {binary}，开始按需安装：apt-get install -y {pkg}\n",
         )
+        # d355：先自愈软件源再更新（tuna/aliyun/http.kali.org → USTC），update 给 120 秒上限。
+        # d354：分步 + 可见进度（原来 apt-get update -qq 全程静默，加上 apt 非 TTY 缓冲，
+        # 前端会长时间零输出；这里每阶段先回显一行，update 用 sed -u 逐行刷新）。
         cmd = (
-            "apt-get update -qq && "
+            f'echo "[pt] 0/2 检查软件源后端到端（tuna 慢时自动切 USTC）"; {MIRROR_SH}; '
+            f'echo "[pt] 1/2 更新软件源（镜像慢时约 20–90 秒）"; '
+            '(timeout 120 apt-get update -o Acquire::http::Timeout=25 -o Acquire::Retries=1 '
+            '2>&1 | sed -u "s/^/[apt] /" || echo "[pt] 软件源更新超时，改用已有索引继续"); '
+            f'echo "[pt] 2/2 下载并安装 {pkg}（解包阶段可能数十秒无新行）"; '
             "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "
-            f"{shlex.quote(pkg)}"
+            f"-o Acquire::http::Timeout=25 {shlex.quote(pkg)}"
         )
         result = await self.run_stream(cmd, on_output, timeout=900)
         if result["rc"] == 0 and await self.is_installed(binary):

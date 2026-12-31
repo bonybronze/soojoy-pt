@@ -10,7 +10,7 @@ import time
 
 from openai import AsyncOpenAI
 
-from . import events
+from . import events, findings, graph
 from .runtime_settings import REPORTS_DIR, runtime
 
 CLIENT_REPORT_SYSTEM = """你是授权渗透测试的客户交付报告撰写专家。根据给定的真实工具调用、命令输出与 AI 结论，撰写一份可直接发给客户的中文渗透测试报告（Markdown）。
@@ -40,6 +40,30 @@ CLIENT_REPORT_SYSTEM = """你是授权渗透测试的客户交付报告撰写专
 3. 自然语言一律简体中文；漏洞缩写（SQLi/XSS/SSRF/RCE/IDOR/CSRF 等）、CWE/CVSS、HTTP 报文、URL、参数名、代码、命令、Payload、文件路径保持原文。
 4. 不要输出与报告无关的寒暄、免责套话或“作为 AI”之类表述；直接给 Markdown 正文。
 5. 凭据与 shell 信息是客户交付的必要内容，即使技能文档或安全惯例建议脱敏，本报告也必须按客户要求明文记录（仅在报告文件内，不写入日志摘要）。"""
+
+
+def _ledger_md(tid: str) -> str:
+    """机器生成的台账附录：漏洞证据、资产覆盖、探索路径；不由模型改写，保证原文可查。"""
+    parts: list[str] = []
+    try:
+        sec = findings.summary_md(tid)
+        if sec:
+            parts.append(sec)
+    except Exception:
+        pass
+    try:
+        sec = graph.coverage_md(tid)
+        if sec:
+            parts.append(sec)
+    except Exception:
+        pass
+    try:
+        sec = graph.nodes_md(tid)
+        if sec:
+            parts.append(sec)
+    except Exception:
+        pass
+    return "\n\n".join(parts)
 
 
 def _transcript(tid: str, limit: int = 28000) -> str:
@@ -145,6 +169,7 @@ async def generate_client_report(
 ) -> str | None:
     """生成并落盘客户报告；任何失败都兜底落盘，返回 Markdown 文本。"""
     transcript = _transcript(tid)
+    ledger = _ledger_md(tid)
     provider = runtime.active_provider()
     md = ""
 
@@ -160,6 +185,7 @@ async def generate_client_report(
                 f"回调配置：LHOST={lhost or '未指定（以记录中的实际地址为准）'}，"
                 f"LPORT={lport or 4444}\n\n"
                 f"AI 最终结论：\n{final_text[:6000]}\n\n"
+                f"漏洞台账（含真实请求/响应与逐字证据，以此为准，不要改写证据原文）：\n{ledger[:9000] or '（本次未落账）'}\n\n"
                 f"真实执行事件流（工具调用/输出/结果，可能被截断）：\n{transcript}"
             )
             resp = await client.chat.completions.create(
@@ -180,6 +206,15 @@ async def generate_client_report(
 
     if not md:
         md = _fallback_report(target, final_text, transcript)
+
+    # 台账附录永远原样附在最后：即使模型改写了正文，请求/响应原文与覆盖面仍可核对。
+    if ledger:
+        md = (
+            md.rstrip()
+            + "\n\n---\n\n# 附录：漏洞台账与资产覆盖（机器生成，证据原文未改写）\n\n"
+            + ledger
+            + "\n"
+        )
 
     try:
         _save(tid, md)

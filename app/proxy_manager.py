@@ -48,7 +48,9 @@ PROXY_PATH = DATA_DIR / "proxy.json"
 BYPASS = (
     "localhost,127.0.0.1,::1,kali,"
     "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,"
-    ".local,.internal"
+    ".local,.internal,"
+    # 自有站点（OTA 更新 / 安装上报 / 反馈）永远直连，避免失效免费代理把更新通道打死
+    ".soojoy.net,soojoy.net"
 )
 _PROXY_ENV_KEYS = [
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
@@ -109,7 +111,9 @@ DEFAULT_CFG: dict[str, Any] = {
     },
     "free": {
         "enabled": True,
-        "auto_refresh": True,
+        # 20261231：默认不后台定时扫描免费代理（旧默认 True 会在直连模式下自动抓取并自动选用，
+        # 等于“装完就默认开代理”）。用户在代理页显式开启免费代理 + proxy 模式后才会自动刷新。
+        "auto_refresh": False,
         "interval_min": 30,
         "timeout_s": 6,
         "concurrency": 24,
@@ -307,9 +311,40 @@ class ProxyManager:
             },
         }
         self._load()
+        self._migrate_proxy_off_default()
         self._snapshot_env()
         # 启动即按已存配置应用环境变量（在任何新建 httpx/openai 客户端之前）。
         self.apply_env()
+
+    def _migrate_proxy_off_default(self) -> None:
+        """一次性修正「默认开启代理」（20261231）。
+
+        旧版默认 free.enabled/auto_refresh=True，后台循环会在直连模式下自动抓免费代理、
+        再自动选优，把 mode 切成 proxy —— 表现就是全新装好就默认开着代理。
+        升级遇到这种「非用户手填、由自动选优产生」的代理状态时复位成直连；
+        用户手动填写过代理（manual.host 有值）的配置保持不动。
+        """
+        try:
+            if self._cfg.get("proxy_off_default_migrated"):
+                return
+            manual = self._cfg.get("manual", {}) or {}
+            auto_only = (
+                self._cfg.get("mode") == "proxy"
+                and self._cfg.get("source") == "free"
+                and not str(manual.get("host") or "").strip()
+            )
+            with self._lock:
+                if auto_only:
+                    self._cfg["mode"] = "direct"
+                    free_cfg = self._cfg.setdefault("free", {})
+                    free_cfg["auto_refresh"] = False
+                    self.state["healthy"] = True
+                    self.state["reason"] = "直连模式：使用本机真实出口 IP"
+                    self.state["exit_ip"] = self.state.get("direct_ip", "")
+                self._cfg["proxy_off_default_migrated"] = True
+                self._save_locked()
+        except Exception:
+            pass
 
     # ---------------- 配置持久化 ----------------
     def _load(self) -> None:
@@ -676,10 +711,15 @@ class ProxyManager:
             rf["progress"] = f"完成：{rf['total']} 个候选，{len(items)} 个可用（按延迟排序）"
             self.state["pool_count"] = len(items)
 
-            # 3) 自动选最快（仅当开启自动选优，且当前来源是免费源或尚未选代理）。
-            if items and fcfg.get("auto_select", True):
-                if self._cfg.get("source") == "free" or not self.desired_url():
-                    await self.select(items[0]["url"], kind="free", label=items[0]["label"], silent=True)
+            # 3) 自动选最快：仅在用户已显式启用「免费代理 + proxy 模式」时做故障切换/更新；
+            #    直连模式下用户手动刷新只更新候选列表，不擅自把 mode 切成 proxy。
+            if (
+                items
+                and fcfg.get("auto_select", True)
+                and self._cfg.get("mode") == "proxy"
+                and self._cfg.get("source") == "free"
+            ):
+                await self.select(items[0]["url"], kind="free", label=items[0]["label"], silent=True)
         except Exception as e:
             rf["error"] = _safe_err(e)
             rf["progress"] = "刷新失败：" + rf["error"]
@@ -689,8 +729,12 @@ class ProxyManager:
         return {"started": True, "state": self.snapshot()}
 
     async def _maybe_auto_refresh(self) -> None:
+        # 仅当用户已显式处于「免费代理 + proxy 模式」时才后台自动刷新/故障切换；
+        # direct（真实出口 IP）或手动代理模式下不做免费源扫描。
+        if self._cfg.get("mode") != "proxy" or self._cfg.get("source") != "free":
+            return
         f = self._cfg.get("free", {})
-        if not f.get("enabled", True) or not f.get("auto_refresh", True):
+        if not f.get("enabled", True) or not f.get("auto_refresh", False):
             return
         interval = max(5, int(f.get("interval_min", 30))) * 60
         last = self.state.get("last_refresh_at") or 0
@@ -932,6 +976,17 @@ def start_background() -> None:
     proxy_manager.start_background()
 
 
+def wrap_command(command: str) -> str:
+    """模块级包装，供 ``from . import proxy_manager`` 的调用方（如 kali.py）使用。
+
+    ``wrap_command`` 是 ``ProxyManager`` 的实例方法，而模块名与单例同名；
+    这里转发到单例，兼容 ``proxy_manager.wrap_command(...)`` 的模块级写法，
+    修复 d348 起 ``module 'app.proxy_manager' has no attribute 'wrap_command'``
+    导致 Kali SSH 终端命令（含 apt 安装）全部失败、连接结束的问题。
+    """
+    return proxy_manager.wrap_command(command)
+
+
 # ---------------- HTTP API ----------------
 router = APIRouter(prefix="/api/proxy", tags=["proxy"])
 
@@ -1024,8 +1079,10 @@ async def proxy_kali_proxychains(body: dict = Body(default={})):
     try:
         if install:
             logs.append("安装 proxychains4 …")
+            from .kali import MIRROR_SH  # d355：先自愈软件源，避免 tuna 源拉索引几分钟无输出
             out = await kali.run_simple(
-                "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq proxychains4",
+                f"{MIRROR_SH}; timeout 120 apt-get update -o Acquire::http::Timeout=25 "
+                "&& DEBIAN_FRONTEND=noninteractive apt-get install -y -qq proxychains4",
                 timeout=420, _wrap=False,
             )
             logs.append((out or "")[-800:])

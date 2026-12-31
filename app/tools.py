@@ -4,12 +4,13 @@
 - run_shell 是受限通用通道：危险命令拦截 + 首工具按需安装 + 全程流式与审计；
 - 所有工具输出既实时推给前端，也截断后回灌给大模型。
 """
+import asyncio
 import re
 import shlex
 
 from . import (
-    access_hosts, config, events, guard, hexbrain, revshell, selfnet,
-    shell_stream, skill_kb, skills_lib,
+    access_hosts, config, events, guard, hexbrain, ledger_tools, msf, noise, revshell,
+    selfnet, shell_stream, skill_kb, skills_lib,
 )
 from .kali import TOOL_PACKAGES, kali
 
@@ -130,6 +131,7 @@ TOOL_SCHEMAS = [
                 "SSH/WinRM 账号密码或私钥、Webshell 地址与口令、反弹 shell 会话标识等，"
                 "登记到控制台「维护列表」库并自动入库激活，可直接用于后续客户运维与内网横向。"
                 "仅可登记白名单内目标；同一主机不要重复登记（反弹会话请带 shell_id=监听端口，会自动合并）；"
+                "内网主机必须带 via=入口主机 host_id（控制台到内网没有路由，只能经跳板连接）；"
                 "密码/私钥会加密存储，操作全程审计。"
             ),
             "parameters": {
@@ -146,6 +148,7 @@ TOOL_SCHEMAS = [
                     "ws_param": {"type": "string", "description": "webshell 密码/参数名，如 x、cmd、pass（默认 cmd）"},
                     "ws_type": {"type": "string", "enum": ["php-cmd", "php-eval", "aspx-cmd", "jsp-cmd"], "description": "php-cmd=参数值直接是系统命令；php-eval=菜刀式 PHP 代码参数；默认 php-cmd"},
                     "shell_id": {"type": "string", "description": "反弹 shell 监听/会话标识（kind=revshell）"},
+                    "via": {"type": "string", "description": "跳板主机 host_id（内网主机必填：控制台到内网无路由，host_exec 会经该 SSH 跳板隧道连接）"},
                     "customer": {"type": "string", "description": "客户/站点名称（可选）"},
                     "name": {"type": "string", "description": "主机备注名（可选，默认用地址生成）"},
                     "notes": {"type": "string", "description": "凭据来源、获取方式、权限级别、到期/清理建议等"},
@@ -187,6 +190,12 @@ def available_schemas() -> list[dict]:
             schemas.extend(hexbrain.TOOL_SCHEMAS)
     if skill_kb.is_enabled() and skill_kb.available():
         schemas.extend(skill_kb.TOOL_SCHEMAS)
+    # Metasploit：默认 auto —— 首次调用会自动安装 metasploit-framework 并拉起 msfrpcd。
+    if msf.available():
+        schemas.append(msf.STATUS_SCHEMA)
+        schemas.extend(msf.TOOL_SCHEMAS)
+    # 台账与双图（d358）：登记漏洞/资产/进展，任何时候都挂载（纯本地写入，不打目标）。
+    schemas.extend(ledger_tools.TOOL_SCHEMAS)
     return schemas
 
 
@@ -307,6 +316,12 @@ async def _run_nmap(tid: str, args: dict) -> str:
     target = str(args.get("target", "")).strip()
     ok, reason = guard.is_target_allowed(target)
     if not ok:
+        # d358：内网横向任务里对私有地址自动加白（有界、可审计）
+        grant = guard.intranet_autogrant(tid, target, note="run_nmap")
+        if grant:
+            events.manager.emit(tid, "allowlist.auto", {"target": target, "note": grant})
+            ok, reason = guard.is_target_allowed(target)
+    if not ok:
         events.manager.emit(tid, "tool.blocked", {"tool": "run_nmap", "reason": reason})
         return f"[目标被白名单拦截] {reason}"
 
@@ -354,6 +369,11 @@ async def _run_nmap(tid: str, args: dict) -> str:
 
     # 工具硬超时比 host-timeout 多约 60s，留给 nmap 收尾与输出回传。
     timeout = {"quick": 300, "service": 600, "full": 900}[profile]
+    # d358 噪声治理：按 host 取令牌，避免把客户生产系统打出流量尖峰。
+    try:
+        await noise.pace_text(target)
+    except Exception:
+        pass
     out = await _exec_shell(tid, command, timeout=timeout, ensure=False)
 
     # 适配说明除实时事件推前端外，也拼进工具返回回灌给模型，让 AI/报告知道实际扫描地址。
@@ -378,6 +398,11 @@ async def _run_shell(tid: str, args: dict) -> str:
     if not command:
         return "[参数错误] command 不能为空"
     timeout = args.get("timeout")
+    # d358 噪声治理：命令里出现 URL/IP 时按 host 限速（纯本地命令不受影响）。
+    try:
+        await noise.pace_text(command)
+    except Exception:
+        pass
     return await _exec_shell(tid, command, timeout=timeout, ensure=True)
 
 
@@ -492,8 +517,15 @@ async def _register_access(tid: str, args: dict) -> str:
         return "[参数错误] host 不能为空（反弹 shell 也请填写目标/回调地址）"
     ok, reason = guard.is_target_allowed(host)
     if not ok:
+        # d358：内网横向任务里发现的私有地址自动加白（有界、可审计），其余仍硬拦截
+        grant = guard.intranet_autogrant(tid, host, note="register_access")
+        if grant:
+            events.manager.emit(tid, "allowlist.auto", {"host": host, "note": grant})
+            ok, reason = guard.is_target_allowed(host)
+    if not ok:
         events.manager.emit(tid, "tool.blocked", {"tool": "register_access", "reason": reason})
-        return f"[目标被白名单拦截] 不能登记未授权主机：{reason}"
+        return (f"[目标被白名单拦截] 不能登记未授权主机：{reason}\n"
+                "（若这是内网横向发现的地址：内网横向任务只对私有地址自动加白；公网地址请先在设置→白名单手动添加。）")
     if kind not in ("ssh", "winrm", "webshell", "revshell"):
         return f"[参数错误] 未知通道类型：{kind}"
     if kind == "webshell" and not str(args.get("ws_url", "")).strip():
@@ -549,9 +581,39 @@ async def _host_exec(tid: str, args: dict) -> str:
     access_hosts.add_audit("host.exec_ai", hid, cmd[:500], actor="ai")
     try:
         r = await access_hosts.exec_on_host(h, cmd, timeout=timeout)
+        via_note = ""
     except Exception as e:
         access_hosts.add_audit("host.exec_ai_error", hid, f"{type(e).__name__}: {e}"[:300], actor="ai")
-        return f"[执行失败] {type(e).__name__}: {e}"
+        via_note = ""
+        # d358：内网横向任务里，内网主机常常只从入口主机可达。直连失败时自动经入口主机重试一次。
+        vid = ""
+        if not str(h.get("via") or "").strip() and (h.get("kind") or "") == "ssh" and guard.is_intranet_task(tid):
+            vid = guard.intranet_entry_hint(tid)
+        if vid and vid != hid:
+            h2 = dict(h)
+            h2["via"] = vid
+            try:
+                r = await access_hosts.exec_on_host(h2, cmd, timeout=timeout)
+                via_note = (
+                    f"[已自动经跳板] 直连失败（{type(e).__name__}），已改经入口主机 {vid} 隧道执行。"
+                    f"建议用 register_access(host={h.get('host')}, kind=ssh, via={vid}) 把跳板补登记到该主机。\n"
+                )
+            except Exception as e2:
+                access_hosts.add_audit("host.exec_ai_error", hid, f"via {vid}: {type(e2).__name__}: {e2}"[:300], actor="ai")
+                return (
+                    f"[执行失败] 直连：{type(e).__name__}: {e}\n"
+                    f"[执行失败] 经入口主机 {vid}：{type(e2).__name__}: {e2}\n"
+                    "[hint] 若该主机确实只能从别的跳板进去，请用 register_access 带 via=<跳板 host_id> 重新登记。"
+                )
+        else:
+            hint = ""
+            if not str(h.get("via") or "").strip() and (h.get("kind") or "") == "ssh":
+                hint = (
+                    "\n[hint] 该主机未登记跳板（via）。控制台编排器与内网通常没有路由，直连会超时/拒绝；"
+                    "若它只能从入口主机跳进去，请用 register_access 带 via=<入口主机 host_id> 重新登记同一台主机"
+                    "（同目标会自动合并、保留原凭据），之后的 host_exec 会经跳板隧道执行。"
+                )
+            return f"[执行失败] {type(e).__name__}: {e}{hint}"
     out = r.get("out") or ""
     err = r.get("err") or ""
     if err:
@@ -561,7 +623,7 @@ async def _host_exec(tid: str, args: dict) -> str:
     limit = config.settings.max_tool_output_chars
     if len(out) > limit:
         out = out[:limit] + "\n…[输出已截断]"
-    return f"[host {h.get('name')} rc={r.get('rc')}]\n{out}"
+    return (via_note or "") + f"[host {h.get('name')} rc={r.get('rc')}]\n{out}"
 
 
 async def _list_tools(tid: str, _args: dict) -> str:
@@ -577,27 +639,41 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
     events.manager.emit(tid, "tool.call", {"name": name, "arguments": args})
     try:
         if name == "run_nmap":
-            return await _run_nmap(tid, args)
-        if name == "run_shell":
-            return await _run_shell(tid, args)
-        if name == "list_tools":
-            return await _list_tools(tid, args)
-        if name == "reverse_shell":
-            return await _reverse_shell(tid, args)
-        if name == "read_skill":
-            return await _read_skill(tid, args)
-        if name == "register_access":
-            return await _register_access(tid, args)
-        if name == "host_exec":
-            return await _host_exec(tid, args)
-        if name == "hb_status" or name.startswith("hb_"):
-            return await hexbrain.dispatch(tid, name, args)
-        if name in ("search_skill_kb", "read_skill_kb"):
-            return await skill_kb.dispatch(tid, name, args)
-        return f"[错误] 未知工具：{name}"
+            result = await _run_nmap(tid, args)
+        elif name == "run_shell":
+            result = await _run_shell(tid, args)
+        elif name == "list_tools":
+            result = await _list_tools(tid, args)
+        elif name == "reverse_shell":
+            result = await _reverse_shell(tid, args)
+        elif name == "read_skill":
+            result = await _read_skill(tid, args)
+        elif name == "register_access":
+            result = await _register_access(tid, args)
+        elif name == "host_exec":
+            result = await _host_exec(tid, args)
+        elif name == "hb_status" or name.startswith("hb_"):
+            result = await hexbrain.dispatch(tid, name, args)
+        elif name in ("search_skill_kb", "read_skill_kb"):
+            result = await skill_kb.dispatch(tid, name, args)
+        elif name.startswith("msf_"):
+            result = await msf.dispatch(tid, name, args)
+        elif name in ledger_tools._HANDLERS:
+            result = await ledger_tools.dispatch(tid, name, args)
+        else:
+            result = f"[错误] 未知工具：{name}"
     except Exception as e:  # 工具异常不能炸掉整个 agent 循环
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
+    # d358：跑完扫描/命令后把新资产自动入图（后台线程，失败静默，不拖慢主流程）。
+    if name in ("run_nmap", "run_shell") and isinstance(result, str) and result:
+        try:
+            asyncio.create_task(
+                asyncio.to_thread(ledger_tools.auto_ingest, tid, result, name == "run_nmap")
+            )
+        except Exception:
+            pass
+    return result
 
 
 async def run_direct(tid: str, command: str):

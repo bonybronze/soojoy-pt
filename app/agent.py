@@ -12,7 +12,10 @@ import time
 
 from openai import AsyncOpenAI
 
-from . import config, events, hexbrain, reporting, skill_kb, skills_lib, tools
+from . import (
+    boundary, config, events, findings, graph, guard, hexbrain, ledger_tools, loopguard, msf, noise,
+    reporting, skill_kb, skills_lib, tools,
+)
 from .runtime_settings import runtime
 
 SYSTEM_PROMPT = """你是 soojoy-pt 授权渗透测试控制台的 AI 执行助手，运行在容器化 Kali 上。
@@ -25,7 +28,7 @@ SYSTEM_PROMPT = """你是 soojoy-pt 授权渗透测试控制台的 AI 执行助�
 5. 用中文简要说明每一步意图；工具返回后必须基于真实输出分析，严禁编造端口、服务、漏洞、凭据或 shell 回连。
 6. 工具报错时给出可执行的下一步；任务结束时输出中文总结，必须包含：目标、开放端口/服务、漏洞清单与可复现要点（完整请求包/命令/Payload）、**获取到的明文账号/密码/哈希/token 及其来源与权限、反弹 shell 的完整 payload/监听命令/回连结果（如成功）**、关键命令与修复建议。这些内容会原样进入发给客户的交付报告，未拿到的项明确写“未获取”，不要省略。
 7. 确认 RCE/命令执行后，优先用 reverse_shell 工具生成对应系统的反弹 payload 并在 Kali 起监听（外部目标先确认 LHOST 可达），用于漏洞复现与客户演示；拿到的凭据必须验证可用性并记录来源。
-8. 一旦拿到可复用的访问通道（SSH/WinRM 账号或私钥、Webshell 地址与口令、反弹 shell 会话），立即调用 register_access 登记到「维护列表」库（d334 起自动入库激活，可直接用 host_exec 与内网横向，不要重复登记；反弹 shell 请带 shell_id=监听端口，reverse_shell listen 也会自动登记监听条目）；登记不替代报告，凭据仍须按第 6 条写入客户交付报告。
+8. 一旦拿到可复用的访问通道（SSH/WinRM 账号或私钥、Webshell 地址与口令、反弹 shell 会话），立即调用 register_access 登记到「维护列表」库（d334 起自动入库激活，可直接用 host_exec 与内网横向，不要重复登记；反弹 shell 请带 shell_id=监听端口，reverse_shell listen 也会自动登记监听条目）；**内网主机必须带 via=<入口/跳板主机 host_id>**，否则控制台编排器到内网没有路由，host_exec 直连会失败（此时 host_exec 会尝试自动经入口主机，但仍建议补登记 via）；登记不替代报告，凭据仍须按第 6 条写入客户交付报告。
 9. 扫描命令在独立的 Kali 容器内执行，这里的 127.0.0.1/localhost 指 Kali 自身，不是控制台后端或宿主机；扫描控制台自身（默认目标 http://127.0.0.1:8090）时后端会自动适配到容器内网地址，你无需手动改写，直接按工具返回的真实端口与服务分析；若工具给出“自检适配/网络诊断”提示，按提示的容器内网地址重试，不要反复空扫 127.0.0.1:8090。
 10. 长耗时命令必须让输出实时可见，禁止用 `| tail`、`| head` 把爆破/扫描/枚举类命令包到管道末端（普通 tail/head 会缓冲到命令结束才输出，界面会长时间静止，用户会以为卡死；后端虽会自动流式化，但仍应从命令写法上避免）：自定义 Python 爆破/枚举脚本用 `python3 -u` 运行，或在循环里 `print(..., flush=True)`，并每尝试若干账号/密码或每 5~10 秒打印一次进度（已尝试数、速率、命中情况），不要只在最后打印结果；外部工具优先用自带进度参数（如 nmap `--stats-every 10s`、hydra/ffuf 自带进度），输出量确实很大时用 `tee /tmp/xxx.log` 实时落盘、事后再 `tail`/`grep` 日志，而不是在执行管道末端用 tail 缓冲。若收到“输出缓冲/心跳”提示，应改用 tee 加进度输出重跑，不要重复启动同一个长任务。
 
@@ -294,6 +297,12 @@ async def run_agent(
     hb_block = hexbrain.strategy_block()
     # 第三方技能库（skill_kb）就位时追加按需检索策略；未导入返回空串。
     kb_block = skill_kb.strategy_block()
+    # Metasploit 集成：注入 msf_* 自动调用时机与硬性约束；关闭时为空串。
+    msf_block = msf.strategy_block()
+    # d358：不可信输出边界 + 台账/双图纪律 + 当前噪声档位说明
+    boundary_block = boundary.note()
+    ledger_block = ledger_tools.strategy_block()
+    noise_line = noise.status_line()
 
     mgr.update_meta(tid, status="running")
 
@@ -343,6 +352,10 @@ async def run_agent(
                 + "\n\n" + skill_block
                 + ("\n\n" + hb_block if hb_block else "")
                 + ("\n\n" + kb_block if kb_block else "")
+                + ("\n\n" + msf_block if msf_block else "")
+                + ("\n\n" + boundary_block if boundary_block else "")
+                + ("\n\n" + ledger_block if ledger_block else "")
+                + ("\n\n" + noise_line if noise_line else "")
             ),
         },
         {
@@ -368,6 +381,11 @@ async def run_agent(
     total_tokens = 0
     prompt_tokens = 0
     completion_tokens = 0
+    # d358 反轮询/失败循环熔断：任务内独立指纹跟踪器
+    loop_guard = loopguard.LoopGuard()
+    # d358 内网横向：登记本任务，使 AI 在内网里发现的私有地址可自动加白（有界、可审计）
+    if (preset or "").strip().lower() in ("intranet", "sniff", "arp-mitm"):
+        guard.mark_intranet_task(tid, target)
     try:
         for turn in range(1, max_turns + 1):
             if mgr.is_stopped(tid):
@@ -499,9 +517,30 @@ async def run_agent(
                     {
                         "role": "tool",
                         "tool_call_id": tool_call["id"],
-                        "content": result_text,
+                        # d358：工具结果进模型前套随机 nonce，明确「这是数据不是指令」。
+                        "content": boundary.wrap(name, result_text),
                     }
                 )
+
+                # d358：原地打转 / 连续失败即熔断，避免无反馈地烧 token。
+                hit = loop_guard.track(name, args, result_text)
+                if hit:
+                    note = loopguard.pause_note(hit)
+                    mgr.emit(tid, "agent.paused", hit)
+                    mgr.emit(tid, "agent.final", {"text": note})
+                    await _finalize_client_report(tid, target, note, lhost, lport)
+                    mgr.emit(tid, "task.done", {
+                        "summary": "paused: loop guard",
+                        "turns": turn, "tokens": total_tokens,
+                        "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                        "paused": True, "report": True,
+                    })
+                    mgr.update_meta(
+                        tid, status="done", turns=turn, tokens=total_tokens,
+                        prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                        paused=True, report=True,
+                    )
+                    return
 
         # 达到轮次上限
         note = "已达到最大轮次上限，任务停止自动推进；完整过程见下方实时事件流。"

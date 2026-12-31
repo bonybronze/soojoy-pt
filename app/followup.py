@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import access_hosts, events, reporting
+from . import access_hosts, events, findings, reporting
 from .runtime_settings import REPORTS_DIR
 
 _TID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
@@ -132,15 +132,29 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
             _format_hosts(hosts),
             "",
         ]
+    # d358：把上一轮落账的 finding（含原始证据与复测状态）带进续测上下文，
+    # 续测结束必须用 retest_finding 逐条给结论，而不是凭印象写「已修复」。
+    try:
+        ledger = findings.summary_md(tid)
+    except Exception:
+        ledger = ""
+    if ledger:
+        parts += [
+            "四、上一轮漏洞台账（每条都带原始请求/响应与复测状态；续测后必须逐条结论）",
+            ledger[:8000],
+            "",
+        ]
     parts += [
-        "四、本次续打重点",
+        "五、本次续打重点" if ledger else "四、本次续打重点",
         focus_block,
         "",
-        "五、续打要求",
+        "六、续打要求" if ledger else "五、续打要求",
         "1. 先核对已有发现、凭据与会话，再决定动作；优先利用已拿到的入口（shell/webshell/SSH/凭据）深入，避免无差别重扫。",
         "2. 新出现的目标、IP 或内网网段必须已在授权白名单内；若被白名单拦截，停止对该新目标的动作并提示用户加白，不得绕过。",
         "3. 仅在授权范围内测试：不做 DoS、不删改或加密业务数据、不部署长期驻留后门；新拿到的权限/会话按规则登记到「维护列表」。",
-        "4. 结束时生成客户报告，明确区分本轮新增发现、已验证/已修复项与仍未完成项。",
+        "4. 每条历史 finding 都要复测并调用 retest_finding 写结论：still_reproducible（仍可复现）/ fixed（已修复）/ cannot_confirm（无法确认），说明里给出依据；"
+        "原证据不要覆盖，不要只凭印象写「已修复」。",
+        "5. 结束时生成客户报告，明确区分本轮新增发现、已验证/已修复项与仍未完成项。",
     ]
     context = "\n".join(parts)
 

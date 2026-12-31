@@ -468,6 +468,21 @@ async def exec_command(body: ExecIn):
             else:
                 await q.put({"type": "out", "stream": "stderr", "data": clean_chunk})
 
+        async def on_idle(elapsed: float, total_bytes: int):
+            # d354：长命令超过 20 秒零输出时打一行「仍在执行」，避免 apt 解包/扫描等待被当成卡死。
+            low = command.lower()
+            if re.search(r"apt(-get)?\s+(update|install)|dpkg\s+-i|aptitude", low):
+                hint = "apt 仍在更新软件源或下载/解包，dpkg 阶段可能数十秒无新行（属正常）"
+            elif any(k in low for k in (
+                "brute", "hydra", "medusa", "ffuf", "sqlmap", "nmap", "gobuster",
+                "dirb", "nikto", "enum4linux", "masscan", "naabu", "wfuzz", "whatweb",
+            )):
+                hint = "扫描/爆破按批次输出，长时间无新行多为等待目标响应"
+            else:
+                hint = "命令仍在运行，暂无新输出"
+            await q.put({"type": "out", "stream": "stdout",
+                         "data": f"[pt] 已运行 {int(elapsed)} 秒 · {hint}\n"})
+
         async def runner():
             nonlocal final_meta
             try:
@@ -482,7 +497,8 @@ async def exec_command(body: ExecIn):
                     return
                 wrapped = _wrap_command(command, sess.get("cwd") or "")
                 result = await kali.run_stream(
-                    wrapped, on_output, timeout=timeout, stop_event=stop_event, pty=True
+                    wrapped, on_output, timeout=timeout, stop_event=stop_event, pty=True,
+                    idle_timeout=20.0, on_idle=on_idle,
                 )
                 tail = meta_filter.feed(ansi_filter.flush())
                 tail += meta_filter.flush()

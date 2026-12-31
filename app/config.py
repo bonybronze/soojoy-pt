@@ -72,6 +72,30 @@ class Settings:
         )
         self.hexbrain_max_chars = int(os.getenv("HEXBRAIN_MAX_CHARS", "9000"))
 
+        # Metasploit 集成（d357）：Kali 容器里跑 msfrpcd，编排器用零依赖 RPC 客户端直连。
+        # enabled: auto=检测到 msfrpcd 才挂 AI 工具；1/true=强制挂载（缺失时首次调用自动安装）；
+        # 0/false=完全关闭（不挂工具、不注入策略）。
+        self.msf_enabled = os.getenv("MSF_ENABLED", "auto").strip().lower()
+        self.msf_host = os.getenv("MSF_HOST", os.getenv("KALI_HOST", "kali"))
+        self.msf_port = int(os.getenv("MSF_RPC_PORT", "55553"))
+        self.msf_user = os.getenv("MSF_RPC_USER", "msf")
+        self.msf_timeout = float(os.getenv("MSF_RPC_TIMEOUT", "30"))
+        self.msf_max_chars = int(os.getenv("MSF_MAX_CHARS", "9000"))
+
+        # d358 可信度与刹车
+        # 不可信输出边界：工具结果/目标返回内容用 nonce 包裹，模型只当数据；1=开（默认），0=关。
+        self.untrusted_boundary = os.getenv("UNTRUSTED_BOUNDARY", "1")
+        # 反轮询/失败循环熔断：同一调用同一结果连续 N 次、或同一调用连续失败 N 次即暂停等人工。
+        self.loop_guard = os.getenv("LOOP_GUARD", "1")
+        self.loop_repeat = int(os.getenv("LOOP_REPEAT", "3"))
+        self.loop_fail_repeat = int(os.getenv("LOOP_FAIL_REPEAT", "3"))
+        # 目标噪声治理档位：off / quiet / balanced / aggressive（默认 balanced）。
+        self.noise_profile = os.getenv("NOISE_PROFILE", "balanced").strip().lower()
+        # 双图与漏洞台账的落盘位置（默认都在数据卷，容器重建不丢）。
+        self.assets_path = os.getenv("ASSETS_PATH", str(Path(self.data_dir) / "assets.json"))
+        self.graphs_dir = os.getenv("GRAPHS_DIR", str(Path(self.data_dir) / "graphs"))
+        self.findings_path = os.getenv("FINDINGS_PATH", str(Path(self.data_dir) / "findings.json"))
+
         # 外部安全技能知识库（第三方课程技能，只读检索；数据在数据卷 /data/skills，
         # 不随 OTA/客户镜像分发，需手动 docker cp 导入；检索器只读取 .md，不执行脚本）
         # enabled: auto=目录存在才启用；1/true=强制开启；0/false=关闭

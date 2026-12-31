@@ -8,7 +8,7 @@
 /data 数据卷（设置、密钥、任务、报告、通知日志）、项目根 .env、kali 镜像均不触碰。
 
 安全边界：
-- 更新源固定为 RELEASE_BASE（可用环境变量 PT_UPDATE_URL 覆盖），不接受请求方传入 URL；
+- 更新源按 RELEASE_BASES 优先级取（内网 97 → 97 公网入口 → 官网；可用 PT_UPDATE_URL / PT_UPDATE_URLS 覆盖），不接受请求方传入 URL；
 - 压缩包防路径穿越/符号链接，包大小上限 60MB；
 - 替换前先整包备份，替换中途失败自动回滚；
 - 备份/暂存目录位于 app/.update-backups 与 app/.update-staging，不参与打包与替换。
@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin
-from urllib.request import Request, urlopen
+from urllib.request import Request, ProxyHandler, build_opener
 
 APP_DIR = Path(__file__).resolve().parent
 BACKUP_DIR = APP_DIR / ".update-backups"
@@ -39,14 +39,37 @@ LAST_MANIFEST_FILE = BACKUP_DIR / "last-manifest.json"
 VERSION_FILE = APP_DIR / "VERSION"
 
 DEFAULT_RELEASE_BASE = "https://www.soojoy.net/pentest/pt-release/"
-RELEASE_BASE = (os.environ.get("PT_UPDATE_URL") or DEFAULT_RELEASE_BASE).strip()
-if not RELEASE_BASE.endswith("/"):
-    RELEASE_BASE += "/"
 
-# 远端强制更新策略端点（d332）：默认取发布目录同级 feedback/force-policy.php；
+# 更新源优先级（2026-12-31 用户要求「以后有更新优先从 97 拉取」）：
+# 主用 97 的出口地址 221.13.65.143:10240（内网/外网客户端都能取，不再用内网 IP），
+# 官网只作兜底。
+# 可用 PT_UPDATE_URL（单源，最高优先）或 PT_UPDATE_URLS（逗号分隔，整体覆盖）调整。
+_BUILTIN_BASES = [
+    "http://221.13.65.143:10240/pentest/pt-release/",
+    DEFAULT_RELEASE_BASE,
+]
+
+
+def _norm_base(url: str) -> str:
+    u = (url or "").strip()
+    return u if u.endswith("/") else u + "/"
+
+
+_env_single = (os.environ.get("PT_UPDATE_URL") or "").strip()
+_env_list = (os.environ.get("PT_UPDATE_URLS") or "").strip()
+if _env_single:
+    RELEASE_BASES = [_norm_base(_env_single)]
+elif _env_list:
+    RELEASE_BASES = [_norm_base(u) for u in _env_list.split(",") if u.strip()]
+else:
+    RELEASE_BASES = [_norm_base(u) for u in _BUILTIN_BASES]
+RELEASE_BASE = RELEASE_BASES[0]   # 兼容旧引用：默认等于首选源
+ACTIVE_BASE = RELEASE_BASE        # fetch_manifest 实际命中的源，后续下载都用它
+
+# 远端强制更新策略端点（d332）：始终取官网发布目录同级 feedback/force-policy.php；
 # 可用 PT_POLICY_URL 完全覆盖（私有化/离线部署）。任何拉取失败都按 fail-open 处理。
 POLICY_URL = (os.environ.get("PT_POLICY_URL") or "").strip() or urljoin(
-    RELEASE_BASE, "../feedback/force-policy.php"
+    DEFAULT_RELEASE_BASE, "../feedback/force-policy.php"
 )
 
 MAX_PACKAGE_BYTES = 60 * 1024 * 1024
@@ -285,19 +308,24 @@ def _safe_label(v: str) -> str:
     return _SAFE_NAME_RE.sub("_", (v or "unknown"))[:60] or "unknown"
 
 
+# OTA 是自有固定源：强制直连，不受用户全局代理 / 失效免费节点 / NO_PROXY 配置影响，
+# 避免“代理坏了连更新清单都拉不到、无法修复”的死锁。
+_DIRECT_OPENER = build_opener(ProxyHandler({}))
+
+
 def _http_get(url: str, timeout: int = HTTP_TIMEOUT) -> bytes:
     req = Request(url, headers={
         "User-Agent": "soojoy-pt-updater/1.0",
         "Cache-Control": "no-cache",
     })
-    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 固定站点源
+    with _DIRECT_OPENER.open(req, timeout=timeout) as resp:  # noqa: S310 固定站点源
         return resp.read()
 
 
 def _http_download(url: str, dest: Path, max_bytes: int, on_progress) -> int:
     req = Request(url, headers={"User-Agent": "soojoy-pt-updater/1.0"})
     got = 0
-    with urlopen(req, timeout=HTTP_TIMEOUT) as resp, dest.open("wb") as f:  # noqa: S310
+    with _DIRECT_OPENER.open(req, timeout=HTTP_TIMEOUT) as resp, dest.open("wb") as f:  # noqa: S310
         total = int(resp.headers.get("Content-Length") or 0)
         while True:
             chunk = resp.read(65536)
@@ -399,8 +427,21 @@ def list_backups() -> dict:
 # 清单
 # ---------------------------------------------------------------------------
 def fetch_manifest() -> dict:
-    url = RELEASE_BASE + "manifest.json?t=" + str(int(time.time()))
-    raw = _http_get(url)
+    """按 RELEASE_BASES 顺序取清单，第一个能拿到合法 JSON 的源即生效并记入 ACTIVE_BASE。"""
+    global ACTIVE_BASE
+    raw = None
+    last_err: Exception | None = None
+    for base in RELEASE_BASES:
+        try:
+            raw = _http_get(base + "manifest.json?t=" + str(int(time.time())), timeout=6)
+            ACTIVE_BASE = base
+            break
+        except (URLError, HTTPError, TimeoutError, OSError, RuntimeError) as e:
+            last_err = e
+            raw = None
+            continue
+    if raw is None:
+        raise RuntimeError(f"所有更新源均不可用（最后错误：{last_err}）")
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -479,7 +520,7 @@ def check_update() -> dict:
         return {
             "ok": False,
             "current": current,
-            "source": RELEASE_BASE,
+            "source": ACTIVE_BASE,
             "error": f"无法连接更新源：{e}",
             "force_required": False,
             "force": _force_snapshot(),
@@ -537,7 +578,7 @@ def check_update() -> dict:
         "released_at": manifest.get("released_at", ""),
         "package_size": manifest.get("package_size"),
         "package_sha256": manifest.get("package_sha256"),
-        "source": RELEASE_BASE,
+        "source": ACTIVE_BASE,
         "checked_at": int(time.time()),
         "force_required": bool(force.get("required")),
         "force": force,
@@ -703,7 +744,7 @@ def _run_update(force: bool) -> None:
         _set(stage="download", percent=14, message=f"下载更新包 {manifest['package']} …")
         STAGING_ROOT.mkdir(parents=True, exist_ok=True)
         tmp_zip = STAGING_ROOT / f"pkg-{int(time.time())}.zip"
-        url = RELEASE_BASE + str(manifest["package"])
+        url = ACTIVE_BASE + str(manifest["package"])
 
         def _dl_progress(pct: float) -> None:
             _set(percent=14 + int(pct * 30), message=f"下载更新包… {int(pct * 100)}%")
@@ -812,7 +853,7 @@ def _run_files_update(manifest: dict, current: str, force: bool) -> None:
             )
             span = max(1, int(34 / len(todo)))
             for idx, (rel, item) in enumerate(todo, start=1):
-                url = RELEASE_BASE + files_base + "/" + quote(rel, safe="/")
+                url = ACTIVE_BASE + files_base + "/" + quote(rel, safe="/")
                 dest = staging / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
 

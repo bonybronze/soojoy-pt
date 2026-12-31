@@ -10,11 +10,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import agent, auth_store, config, events, feedback, followup, guard, hosts_api, install_report, notify, proxy_manager, qa, scan, skill_kb, skills_lib, terminal, updater, vpn_manager
+from . import access_hosts, agent, auth_store, config, events, feedback, findings, followup, graph, guard, hosts_api, install_report, msf, notify, proxy_manager, qa, scan, skill_kb, skills_lib, terminal, updater, vpn_manager
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -45,6 +45,11 @@ async def _start_proxy_manager():
         asyncio.create_task(vpn_manager.auto_connect_if_enabled())
     except Exception as _e:  # noqa: BLE001
         print("[vpn] 自动连接任务启动失败：", _e, flush=True)
+    # d355：Kali 容器软件源自愈到 USTC（旧镜像/旧 .env 会退回 tuna，装工具卡两分钟无输出）。
+    try:
+        asyncio.create_task(kali.normalize_mirror())
+    except Exception as _e:  # noqa: BLE001
+        print("[kali] 软件源自愈跳过：", _e, flush=True)
 
 # d334：AI 登记通道改为自动激活；启动时把历史 pending 台账幂等升级为 active（失败不阻断启动）。
 try:
@@ -342,12 +347,49 @@ async def chat(body: ChatIn):
         )
 
     # 白名单前置硬校验：未授权目标不建任务、不启动 agent。
+    # d358：内网横向的目标串是「入口主机」描述（【内网横向·入口主机】host_id=…），不是 URL/Host，
+    # 直接拿整串去校验必然命中非法主机名而被误拦。此时改为：解析 host_id → 取该机地址做白名单校验，
+    # 并把 agent 的 target 收敛成该机地址（描述保留在 prompt 里，AI 仍能拿到 host_id 用 host_exec）。
+    preset_early = (body.preset or "").strip()
+    prompt_early = (body.prompt or "").strip()
+    if preset_early in ("intranet", "sniff", "arp-mitm"):
+        m = re.search(r"host_id=([A-Za-z0-9_.\-]+)", target)
+        if m:
+            h = access_hosts.get_host(m.group(1))
+            if not h:
+                return JSONResponse(
+                    {"ok": False, "error": "内网专项的入口主机不在维护列表（host_id=%s），请重新选择或先登记" % m.group(1)},
+                    status_code=400,
+                )
+            if (h.get("status") or "") != "active":
+                return JSONResponse(
+                    {"ok": False, "error": "入口主机「%s」尚未确认激活，请先在维护列表确认后再做横向" % (h.get("name") or m.group(1))},
+                    status_code=400,
+                )
+            addr = (h.get("host") or h.get("ws_url") or h.get("shell_id") or "").strip()
+            if not addr:
+                return JSONResponse({"ok": False, "error": "入口主机缺少地址，无法做内网横向"}, status_code=400)
+            ok, reason = guard.is_target_allowed(addr if "://" in addr else "http://" + addr)
+            if not ok:
+                return JSONResponse(
+                    {"ok": False, "error": "入口主机 %s 不在授权白名单：%s" % (addr, reason), "blocked": True, "target": addr},
+                    status_code=403,
+                )
+            target, prompt_early = addr, (target + "\n\n" + prompt_early).strip()
+            # 记下“入口地址 → host_id”，供 host_exec 在内网主机没登记 via 时自动经跳板
+            guard.remember_entry(addr, h.get("id") or m.group(1))
+        else:
+            return JSONResponse(
+                {"ok": False, "error": "内网专项缺少入口主机（host_id），请在维护列表选择一台已确认主机"},
+                status_code=400,
+            )
+
     probe = target if "://" in target else "http://" + target
     ok, reason = guard.is_target_allowed(probe)
     if not ok:
         return JSONResponse({"ok": False, "error": reason, "blocked": True}, status_code=403)
 
-    prompt = (body.prompt or "").strip()
+    prompt = prompt_early
     skills = [str(x).strip() for x in (body.skills or []) if str(x).strip()]
     preset = (body.preset or "").strip()
     tier = (body.tier or "standard").strip().lower()
@@ -680,6 +722,107 @@ async def tools_install_status():
         return {"ok": True, "job": await kali.install_status()}
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=502)
+
+
+# ---------------------------------------------------------------------------
+# Metasploit（d357）：msfrpcd RPC 工具，终端 `msf` 命令与前端都走这里
+# ---------------------------------------------------------------------------
+class MsfToolIn(BaseModel):
+    name: str
+    args: dict | None = None
+
+
+@app.get("/api/msf/status")
+async def msf_status_api():
+    try:
+        return {"ok": True, "text": await msf.tool_status({}), "version": config.settings.msf_port}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+
+
+@app.post("/api/msf/tool")
+async def msf_tool_api(body: MsfToolIn):
+    """统一入口：调 msf_* 任一工具，返回 Markdown 文本（终端/前端都复用同一套实现）。"""
+    name = (body.name or "").strip()
+    if not name.startswith("msf_"):
+        return JSONResponse({"ok": False, "error": "name 必须以 msf_ 开头"}, status_code=400)
+    try:
+        text = await msf.dispatch("api", name, body.args or {})
+        return {"ok": True, "text": text}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+
+
+# ---------------------------------------------------------------------------
+# 漏洞台账 / 双图（d358）
+# ---------------------------------------------------------------------------
+@app.get("/api/findings")
+async def api_findings(tid: str = "", all: bool = False):
+    try:
+        items = await asyncio.to_thread(findings.list_all, None if all else (tid or None))
+        return {"ok": True, "items": items, "count": len(items)}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+
+
+class VerifyIn(BaseModel):
+    evidence: str = ""
+    poe: int | None = None
+    note: str = ""
+    cannot: bool = False
+
+
+@app.post("/api/findings/{fid}/verify")
+async def api_findings_verify(fid: str, body: VerifyIn):
+    try:
+        item = await asyncio.to_thread(
+            findings.verify, fid, evidence=body.evidence, poe=body.poe,
+            note=body.note, cannot=body.cannot,
+        )
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+    if not item:
+        return JSONResponse({"ok": False, "error": f"未找到 {fid}"}, status_code=404)
+    return {"ok": True, "item": item}
+
+
+class RetestIn(BaseModel):
+    result: str
+    note: str = ""
+    evidence: str = ""
+
+
+@app.post("/api/findings/{fid}/retest")
+async def api_findings_retest(fid: str, body: RetestIn):
+    try:
+        item = await asyncio.to_thread(
+            findings.retest, fid, body.result, note=body.note, evidence=body.evidence,
+        )
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+    if not item:
+        return JSONResponse({"ok": False, "error": f"未找到 {fid}"}, status_code=404)
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/graph/overview")
+async def api_graph_overview(tid: str = ""):
+    try:
+        return {"ok": True, **(await asyncio.to_thread(graph.overview, tid))}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
+
+
+@app.get("/api/graph/coverage")
+async def api_graph_coverage(tid: str = ""):
+    try:
+        md = await asyncio.to_thread(graph.coverage_md, tid)
+        assets = await asyncio.to_thread(graph.asset_list, tid or None)
+        return {"ok": True, "text": md, "assets": assets}
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"{type(e).__name__}: {e}"}, status_code=502)
 
 
 # ---------------------------------------------------------------------------
@@ -1461,10 +1604,18 @@ async def report_followup(tid: str, body: FollowupIn):
 async def index():
     # 入口 HTML 不缓存：版本号 query 只负责带哈希的静态资源，HTML 本身必须每次校验，
     # 否则手机/浏览器会一直用旧 index.html 引用旧 app.js，表现为“更新了但手机版没更新”。
-    return FileResponse(
-        str(STATIC_DIR / "index.html"),
-        headers={"Cache-Control": "no-cache, must-revalidate"},
-    )
+    # d354：?v= 改成按当前版本号动态替换，避免 index.html 里的写死版本号忘记改，
+    # 导致 OTA 热更了 app.js 但浏览器仍加载旧的（安装/终端新交互看不到效果）。
+    try:
+        ver = updater.current_version()
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        html = re.sub(r"\?v=[0-9A-Za-z._-]+", f"?v={ver}", html)
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
+    except Exception:
+        return FileResponse(
+            str(STATIC_DIR / "index.html"),
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )
 
 
 @app.get("/favicon.png")

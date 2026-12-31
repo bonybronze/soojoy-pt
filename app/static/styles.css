@@ -289,6 +289,12 @@ body.in-terminal:has(#tc-state:not(:empty)) .top-clock{display:none}
 .tm-row:hover .tm-name{color:var(--green-bright)}
 .tm-row:hover .tm-cmd{text-decoration:underline}
 .tm-row.tm-back .tm-name{color:var(--dim)}
+/* d355：菜单行上的“有新版本”角标（设置 → 系统更新 等），替代只靠导航红点引导 */
+.tm-tag{flex:0 0 auto;font-size:13.2px;font-weight:700;color:#0b1410;background:var(--amber,#f0b429);border-radius:9px;padding:1px 8px;text-shadow:none;letter-spacing:.02em;white-space:nowrap}
+.tm-row.has-update .tm-name{color:#ffd76a}
+.tm-row.has-update{background:rgba(240,180,41,.08);border-color:rgba(240,180,41,.34)}
+.entry-card.has-update{border-color:rgba(240,180,41,.45)}
+.entry-card.has-update .ec-t{color:#ffd76a}
 
 .tc-cmd{margin:13px 0 4px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;text-shadow:0 1px 2px #000}
 .tc-cmd .tc-prompt{color:var(--green);white-space:nowrap;font-size:17.4px}
@@ -502,6 +508,7 @@ body.in-terminal:has(#tc-state:not(:empty)) .top-clock{display:none}
 .ev-token::before{content:"◈ ";color:var(--faint)}
 .t-meta .t-rep{color:var(--green-bright);border:1px solid rgba(91,229,143,.35);border-radius:999px;padding:0 7px;font-size:11.8px;line-height:16px}
 .ev-block{color:var(--red);background:rgba(240,113,120,.08);border:1px solid rgba(240,113,120,.27);border-radius:var(--radius-sm);padding:8px 11px}
+.ev-ok{color:var(--green);border-left:2px solid rgba(63,208,122,.45);padding-left:11px;margin:7px 0}
 .ev-error{color:var(--red)}
 .ev-final{border:1px solid var(--green-line);background:rgba(63,208,122,.06);border-radius:var(--radius-sm);padding:12px 14px;margin:11px 0;color:#d8e6dd;white-space:pre-wrap}
 .ev-final .h{color:var(--green);font-weight:700;margin-bottom:7px}
@@ -947,6 +954,8 @@ body.force-locked{overflow:hidden}
 .tc-wz-opts button:disabled{opacity:.42;cursor:default}
 .tc-wz-opts button.is-done:hover{background:transparent}
 .tc-ok{color:var(--green-soft) !important}
+/* d355：终端里的“有新版本”提示行，跟导航红点同色，避免用户漏看 */
+.tc-warn{color:#ffd76a !important;border-left:2px solid var(--amber,#f0b429);padding-left:9px;background:rgba(240,180,41,.07);border-radius:0 6px 6px 0}
 .tc-err{color:var(--red) !important}
 
 /* 终端内链接按钮 */

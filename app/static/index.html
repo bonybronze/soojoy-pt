@@ -6,7 +6,7 @@
   <title>SOOJOY.AI · 渗透测试控制台</title>
   <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=20261230d348">
   <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=20261230d348">
-  <link rel="stylesheet" href="/static/styles.css?v=20261230d348">
+  <link rel="stylesheet" href="/static/styles.css?v=20261231d358">
 </head>
 <body class="in-terminal pane-open">
   <div class="bg-layer" aria-hidden="true"></div>
@@ -24,7 +24,7 @@
         <button class="nav-item active" data-view="terminal" title="终端工作台"><span class="ni-ico">❯_</span><span class="ni-txt">终端</span></button>
         <button class="nav-item" data-view="dash" title="仪表盘"><span class="ni-ico">▦</span><span class="ni-txt">仪表盘</span></button>
         <button class="nav-item" data-view="scan" title="自动渗透测试（AI 打法 / 爆破专项 / 存活探测）"><span class="ni-ico">▶</span><span class="ni-txt">渗透</span><em class="nav-tag">NEW</em></button>
-        <button class="nav-item" data-view="intranet" title="内网横向渗透测试（仅授权内网：发现 / 域枚举 / 凭据 / 横向移动）"><span class="ni-ico">⇄</span><span class="ni-txt">内网</span></button>
+        <button class="nav-item" data-view="intranet" title="内网横向：横向本体 / 流量嗅探抓包 / ARP 劫持中间人（仅授权内网，统一以维护列表入口主机为跳板）"><span class="ni-ico">⇄</span><span class="ni-txt">内网</span></button>
         <button class="nav-item" data-view="hosts" title="维护列表与权限维持（客户服务器/网站：终端、文件、Webshell、反弹监听；AI 拿到权限自动入库、可直接连接）"><span class="ni-ico">▣</span><span class="ni-txt ni-txt-long">维护列表</span><em class="nav-badge" id="host-pending-badge" hidden>0</em></button>
         <button class="nav-item" data-view="tasks" title="任务中心"><span class="ni-ico">≣</span><span class="ni-txt">任务</span></button>
         <button class="nav-item" data-view="tools" title="Kali 工具库"><span class="ni-ico">⬡</span><span class="ni-txt">工具</span></button>
@@ -508,6 +508,7 @@
                   <li><b>自动一键续打</b>：左侧导航「续测」，或在「报告中心」每行点「自动续打」；选择报告、填写本次重点（可留空）、选择档位后点启动，立即进入实时终端。</li>
                   <li><b>手动编辑后发送</b>：报告行点「手动续打」（或续测页切到“手动编辑”），先生成可编辑的续打指令草稿，你可以修改重点、目标和打法，确认后再发送；报告上下文仍会自动附带。</li>
                   <li><b>内网横向</b>：上一轮已拿到权限时，在重点里选「内网横向」，或用左侧「内网」从维护列表选入口主机，AI 会复用已有会话展开。</li>
+                  <li><b>流量嗅探 / ARP 劫持</b>：左侧「内网」或终端 <code>intranet</code> 打开子菜单，选 2「流量嗅探 / 抓包取证」或 3「ARP 劫持 / 中间人」，同样先选维护列表里的入口主机（需与目标二层邻接）；ARP 劫持强制双向转发不断网、限时抓包，结束必须还原 ARP 表并核验连通性，还原结果会写进报告。</li>
                   <li><b>漏洞复测</b>：在重点里写明要验证的漏洞与判定标准（例如“验证某注入是否仍可利用、补丁是否生效”），避免无差别整轮重扫；已确认成立或已排除的点不会被要求重复测试。</li>
                 </ul>
                 <div class="help-note">授权边界：二次渗透的原目标已在白名单；报告中出现的<b>新 IP / 域名 / 内网网段</b>若要作为独立目标，必须先在「设置 → 授权白名单」加入，否则接口会返回 403 拦截。以已授权主机为入口、在其内网执行不受此限。</div>
@@ -518,7 +519,9 @@
                   <thead><tr><th>命令</th><th>作用</th></tr></thead>
                   <tbody>
                     <tr><td><code>ai</code></td><td>自动渗透测试（AI 打法 / 专项 / 向导），带目标直接开跑</td></tr>
-                    <tr><td><code>intranet</code></td><td>内网横向渗透测试，可选择维护列表主机作为入口</td></tr>
+                    <tr><td><code>intranet</code></td><td>打开「内网横向」子菜单：横向本体 / 流量嗅探 / ARP 劫持；带目标直接开跑横向本体，如 <code>intranet 172.29.0.0/24</code></td></tr>
+                    <tr><td><code>sniff</code></td><td>流量嗅探 / 抓包取证：以维护列表入口主机为跳板抓包并落盘取证</td></tr>
+                    <tr><td><code>arp-mitm</code></td><td>ARP 劫持 / 二层中间人：定向欺骗、限时抓包，结束必须还原 ARP 表</td></tr>
                     <tr><td><code>hosts</code></td><td>打开维护列表（SSH / Webshell / 反弹会话 / 文件 / 终端）</td></tr>
                     <tr><td><code>reports</code></td><td>报告中心：在线查看、下载 MD/HTML、自动续打</td></tr>
                     <tr><td><code>followup</code></td><td>打开「续测」页：选报告后一键自动续打，或切到手动编辑指令；也可用 <code>followup auto</code> / <code>followup manual</code> 直接进入对应模式（可带报告 ID）</td></tr>
@@ -1544,6 +1547,6 @@ localhost
 
   <script src="/static/site-logo.js?v=20261230d348"></script>
   <script src="/static/clock-font.js?v=20261230d348"></script>
-  <script src="/static/app.js?v=20261230d348"></script>
+  <script src="/static/app.js?v=20261231d358b"></script>
 </body>
 </html>
