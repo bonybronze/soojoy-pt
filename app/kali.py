@@ -99,7 +99,9 @@ CATEGORIES: list[dict] = [
     {
         "id": "wireless", "name": "无线与抓包", "icon": "⌁",
         "tools": [
-            {"bin": "aircrack-ng", "pkg": "aircrack-ng", "name": "Aircrack-ng", "desc": "WiFi 审计与握手破解"},
+            {"bin": "aircrack-ng", "pkg": "aircrack-ng", "name": "Aircrack-ng", "desc": "WiFi 审计与握手破解（含 airodump-ng / airmon-ng）"},
+            {"bin": "iw", "pkg": "iw", "name": "iw", "desc": "无线接口查询与扫描（iw dev / iw list，WiFi 模块自检依赖）"},
+            {"bin": "hcxdumptool", "pkg": "hcxdumptool", "name": "hcxdumptool", "desc": "抓 PMKID / 握手包（比 airodump-ng 更省事，适合无客户端 AP）"},
             {"bin": "reaver", "pkg": "reaver", "name": "Reaver", "desc": "WPS PIN 攻击"},
             {"bin": "tshark", "pkg": "tshark", "name": "TShark", "desc": "命令行网络协议分析（Wireshark CLI）"},
         ],

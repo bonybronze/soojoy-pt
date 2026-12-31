@@ -9,7 +9,7 @@ import re
 import shlex
 
 from . import (
-    access_hosts, config, events, guard, hexbrain, ledger_tools, msf, noise, revshell,
+    access_hosts, config, events, guard, hexbrain, honeypot, ledger_tools, msf, noise, revshell,
     selfnet, shell_stream, skill_kb, skills_lib,
 )
 from .kali import TOOL_PACKAGES, kali
@@ -175,6 +175,38 @@ TOOL_SCHEMAS = [
                     "timeout": {"type": "integer", "description": "超时秒数，默认 60，最大 300"},
                 },
                 "required": ["host_id", "command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "report_honeypot",
+            "description": (
+                "发现目标是蜜罐/诱捕环境时立即调用：后端会固定证据（原始响应、指纹、判定理由）、"
+                "落盘并在任务里发出蜜罐告警，同时**立即停止整个测试任务**，不再发起任何后续探测。"
+                "只要出现“服务指纹异常雷同、全端口全开放但返回同一页面、登录永远成功/失败文案一致、"
+                "响应延迟高度一致、Cowrie/Kippo/Dionaea/T-Pot/Canary 等指纹、异常 banner/蜜罐 token”"
+                "等迹象，先收集证据再调用本工具，不要继续尝试利用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "evidence": {
+                        "type": "string",
+                        "description": "证据原文（必须真实，来自本次命令输出/HTTP 响应/端口指纹，含关键行与判定依据）",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "一句话判定理由，如“22 端口 banner 为 Cowrie 伪装、登录响应延迟恒为 3s”",
+                    },
+                    "level": {
+                        "type": "string",
+                        "enum": ["suspected", "confirmed"],
+                        "description": "suspected=高度疑似（默认，仍立即停止）；confirmed=已确认蜜罐",
+                    },
+                },
+                "required": ["evidence"],
             },
         },
     },
@@ -635,7 +667,36 @@ async def _list_tools(tid: str, _args: dict) -> str:
     return "\n".join(lines)
 
 
+async def _report_honeypot(tid: str, args: dict) -> str:
+    """AI 判定目标是蜜罐：固定证据 → 告警 → 立即停止整个任务。"""
+    evidence = str(args.get("evidence") or "").strip()
+    reason = str(args.get("reason") or "").strip() or "AI 判定目标为蜜罐/诱捕环境"
+    level = str(args.get("level") or "suspected")
+    if not evidence:
+        return (
+            "[拒绝] report_honeypot 必须提供 evidence：把触发判定的真实原文贴进来"
+            "（banner、HTTP 响应头/正文、端口指纹、登录返回等），不要只写结论。"
+        )
+    target = ""
+    try:
+        target = ((events.manager.get(tid) or {}).get("meta") or {}).get("target", "") or ""
+    except Exception:  # noqa: BLE001
+        target = ""
+    rec = honeypot.mark_and_emit(tid, target, evidence, reason, level)
+    events.manager.emit(tid, "honeypot.stop", {"reason": rec.get("reason", ""), "file": rec.get("file", "")})
+    return (
+        "[蜜罐告警 · 已紧急停止] 证据已固定并落盘，本任务不再执行任何命令。\n"
+        f"判定：{rec.get('level') == 'confirmed' and '已确认蜜罐' or '高度疑似蜜罐'} · {rec.get('reason', '')}\n"
+        f"证据文件：{rec.get('file', '')}\n"
+        f"证据原文（前 600 字）：\n{(evidence or '')[:600]}\n"
+        "注意：不要再尝试任何探测、爆破或利用；直接输出中文总结（含判定依据与已固定的证据、已排除的误判可能）。"
+    )
+
+
 async def dispatch(tid: str, name: str, args: dict) -> str:
+    # d360：已判定蜜罐的任务一律拒绝再执行任何工具（模型可能还想“再确认一下”）。
+    if honeypot.tripped(tid) and name != "report_honeypot":
+        return "[已停止] 本任务已判定目标为蜜罐/诱捕环境，全部测试已紧急终止，不再执行任何命令。请直接输出收尾说明。"
     events.manager.emit(tid, "tool.call", {"name": name, "arguments": args})
     try:
         if name == "run_nmap":
@@ -650,6 +711,8 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             result = await _read_skill(tid, args)
         elif name == "register_access":
             result = await _register_access(tid, args)
+        elif name == "report_honeypot":
+            result = await _report_honeypot(tid, args)
         elif name == "host_exec":
             result = await _host_exec(tid, args)
         elif name == "hb_status" or name.startswith("hb_"):
@@ -665,6 +728,17 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
     except Exception as e:  # 工具异常不能炸掉整个 agent 循环
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
+    # d360：被动蜜罐嗅探——命令输出里出现 Cowrie/Kippo/HFish/Canary 等特征时，
+    # 只在结果尾部追加提醒，让模型先取证再判定，不擅自代替模型下结论。
+    if name in ("run_shell", "run_nmap", "host_exec") and isinstance(result, str) and result:
+        hits = honeypot.scan_output(result)
+        if hits and not honeypot.tripped(tid):
+            result += (
+                "\n\n[蜜罐可疑迹象] " + "；".join(hits)
+                + "\n若这些迹象能用实证支撑（banner/响应原文、全端口同一指纹、登录指标异常一致等），"
+                "先把证据原文贴进 report_honeypot(evidence=..., reason=...) 让后端固定证据并立即停任务，"
+                "不要再发起新的探测或利用尝试；若判断是正常业务，必须在总结里写清为什么不是蜜罐。"
+            )
     # d358：跑完扫描/命令后把新资产自动入图（后台线程，失败静默，不拖慢主流程）。
     if name in ("run_nmap", "run_shell") and isinstance(result, str) and result:
         try:

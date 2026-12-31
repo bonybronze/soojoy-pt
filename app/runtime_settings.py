@@ -71,6 +71,15 @@ PROVIDER_PRESETS: list[dict[str, Any]] = [
         "hint": "WorkBuddy 是腾讯云桌面 AI 客户端，本身不提供统一推理地址；请填写所用 OpenAI 兼容网关的 Base URL 与模型名（如腾讯云 Coding Plan、自建代理），再填 API Key 测试。",
     },
     {
+        "id": "amd",
+        "label": "AMD Radeon Token Factory（免费额度）",
+        "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+        "models": ["DeepSeek-V4.1-Flash", "GLM-5.3-Flash", "Qwen3.8-27B", "Qwen4-35B-A3B"],
+        "hint": "AMD 中国站免费大模型 API：免绑卡、每日 0 点（北京时间）重置额度，基础档 4 RPM；"
+                "单模型满并发会返回 429（model_concurrency_rate_limit_exceeded），"
+                "已由模型候选链自动换同类模型，无需手工切。",
+    },
+    {
         "id": "custom",
         "label": "自定义 OpenAI 兼容端点",
         "base_url": "",
@@ -171,7 +180,16 @@ def _default_config() -> dict[str, Any]:
             "base_url": p["base_url"],
             "api_key": "",
             "model": (p["models"][0] if p["models"] else ""),
+            # 该厂商的候选模型（模型链用）：默认模型撞满并发时按此顺序换同类模型。
+            "models": list(p["models"][1:]) if len(p["models"]) > 1 else [],
         }
+    # AMD 免费额度：默认就把 4 个文本模型排成同类候选链（视觉/向量模型不参与文本链）。
+    if "amd" in providers:
+        providers["amd"]["models"] = [
+            "GLM-5.3-Flash", "Qwen3.8-27B", "Qwen4-35B-A3B",
+        ]
+    if "deepseek" in providers:
+        providers["deepseek"]["models"] = ["deepseek-chat", "deepseek-reasoner"]
     env_base = config.settings.llm_base
     env_key = config.settings.llm_key
     env_model = config.settings.llm_model
@@ -188,6 +206,13 @@ def _default_config() -> dict[str, Any]:
         "scan": dict(DEFAULT_SCAN),
         "kali": dict(DEFAULT_KALI),
         "notify": json.loads(json.dumps(DEFAULT_NOTIFY)),
+        # d359 模型候选链：主模型撞满并发/429 时自动换同类模型，末位才报错。
+        "model_chain": {
+            "enabled": True,
+            "wait_base": 6,
+            "max_switch": 3,
+            "providers": [],
+        },
         # d334 首次安装向导：是否已完成、默认 UI 模式（expert 高手 / novice 低手 AI 助手）、客户报告抬头。
         "onboarded": False,
         "ui_mode": "expert",
@@ -223,6 +248,14 @@ class RuntimeSettings:
                 self._cfg.setdefault(k, v)
             for pid, p in base["providers"].items():
                 self._cfg["providers"].setdefault(pid, p)
+            # 旧配置补齐：每个厂商的候选模型链（缺失=预设里的同类模型）
+            for pid, p in self._cfg["providers"].items():
+                if not isinstance(p.get("models"), list):
+                    p["models"] = list((base["providers"].get(pid) or {}).get("models") or [])
+            # d359 模型候选链（缺失=默认开、等待 6 秒、最多切 3 次）
+            chain = self._cfg.setdefault("model_chain", json.loads(json.dumps(base["model_chain"])))
+            for k, v in base["model_chain"].items():
+                chain.setdefault(k, json.loads(json.dumps(v)))
             self._cfg.setdefault("scan", {})
             for k, v in DEFAULT_SCAN.items():
                 self._cfg["scan"].setdefault(k, v)
@@ -271,6 +304,7 @@ class RuntimeSettings:
                 "label": p.get("label", pid),
                 "base_url": p.get("base_url", ""),
                 "model": p.get("model", ""),
+                "models": list(p.get("models") or []),
                 "has_key": bool(p.get("api_key")),
                 "key_tail": _mask_key(p.get("api_key", "")),
             }
@@ -300,6 +334,7 @@ class RuntimeSettings:
             "scan": cfg.get("scan", DEFAULT_SCAN),
             "kali": cfg.get("kali", DEFAULT_KALI),
             "notify": notify,
+            "model_chain": cfg.get("model_chain") or {},
             "onboarded": bool(cfg.get("onboarded")),
             "ui_mode": cfg.get("ui_mode") or "expert",
             "client_name": cfg.get("client_name", ""),
@@ -384,6 +419,28 @@ class RuntimeSettings:
                             base[k] = v.strip()
                         else:
                             base[k] = v
+            if "model_chain" in patch and isinstance(patch["model_chain"], dict):
+                cur_c = self._cfg.setdefault("model_chain", {"enabled": True, "wait_base": 6,
+                                                            "max_switch": 3, "providers": []})
+                for k, v in patch["model_chain"].items():
+                    if k == "enabled":
+                        cur_c["enabled"] = bool(v)
+                    elif k in ("wait_base", "max_switch"):
+                        try:
+                            cur_c[k] = max(1, min(int(v), 60))
+                        except (TypeError, ValueError):
+                            continue
+                    elif k == "providers" and isinstance(v, list):
+                        chain_entries = []
+                        for e in v:
+                            if not isinstance(e, dict):
+                                continue
+                            pid = str(e.get("provider") or "").strip()
+                            if not pid:
+                                continue
+                            models = [str(m).strip() for m in (e.get("models") or []) if str(m).strip()]
+                            chain_entries.append({"provider": pid, "models": models})
+                        cur_c["providers"] = chain_entries
             if "providers" in patch and isinstance(patch["providers"], dict):
                 for pid, incoming in patch["providers"].items():
                     if pid not in self._cfg["providers"]:
@@ -398,6 +455,8 @@ class RuntimeSettings:
                         cur["base_url"] = str(incoming["base_url"] or "").strip().rstrip("/")
                     if "model" in incoming:
                         cur["model"] = str(incoming["model"] or "").strip()
+                    if isinstance(incoming.get("models"), list):
+                        cur["models"] = [str(m).strip() for m in incoming["models"] if str(m).strip()]
                     # 密钥：前端回传掩码或空串时保留原密钥；只有传了非掩码新值才覆盖。
                     new_key = incoming.get("api_key")
                     if isinstance(new_key, str) and new_key.strip() and "****" not in new_key:

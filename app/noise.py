@@ -161,7 +161,7 @@ class Limiter:
         await self.acquire(host)
 
         def _do() -> dict:
-            req = urllib.request.Request(url, headers=headers or {"User-Agent": "SOOJOY.AI/PT"})
+            req = urllib.request.Request(url, headers=headers or {"User-Agent": "SOOJOY.AI PENTEST"})
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
                     raw = r.read(1_500_000)

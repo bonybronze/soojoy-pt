@@ -10,7 +10,7 @@ import time
 
 from openai import AsyncOpenAI
 
-from . import events, findings, graph
+from . import events, findings, graph, model_chain
 from .runtime_settings import REPORTS_DIR, runtime
 
 CLIENT_REPORT_SYSTEM = """你是授权渗透测试的客户交付报告撰写专家。根据给定的真实工具调用、命令输出与 AI 结论，撰写一份可直接发给客户的中文渗透测试报告（Markdown）。
@@ -145,17 +145,31 @@ def _save(tid: str, md: str) -> tuple[str, str]:
     md_path.write_text(md, encoding="utf-8")
     # 延迟导入：scan 模块在导入期依赖 agent，函数内导入避免循环。
     from .scan import _md_to_html, _REPORT_CSS
+    from . import report_assets
 
     body = _md_to_html(md)
+    # d360：报告透明底（铺主站同一张动态背景）+ 3D 资产云（一个资产一个光点）
+    extra_css = report_assets.REPORT_EXTRA_CSS.replace("__BG__", report_assets.BG_URL)
+    try:
+        assets = graph.asset_list(tid)
+    except Exception:  # noqa: BLE001 - 资产台账不可用不该让报告失败
+        assets = []
+    cloud_html, cloud_script = report_assets.build_cloud_html(assets)
     html = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>客户交付渗透报告 {tid}</title>
-<style>{_REPORT_CSS}</style></head>
-<body><div class="wrap">
-<div class="bar">SOOJOY.AI · 授权黑盒渗透测试客户交付报告 · {tid}</div>
+<style>{_REPORT_CSS}</style>
+<style>{extra_css}</style></head>
+<body>
+<div id="pt-bg"></div><div id="pt-veil"></div>
+<div class="wrap">
+<div class="bar">SOOJOY.AI PENTEST · 授权黑盒渗透测试客户交付报告 · {tid}</div>
+{cloud_html}
 {body}
-</div></body></html>"""
+</div>
+{cloud_script}
+</body></html>"""
     html_path.write_text(html, encoding="utf-8")
     return str(md_path), str(html_path)
 
@@ -175,11 +189,6 @@ async def generate_client_report(
 
     if provider.get("api_key"):
         try:
-            client = AsyncOpenAI(
-                base_url=provider["base_url"],
-                api_key=provider["api_key"],
-                timeout=180,
-            )
             user = (
                 f"授权目标：{target}\n"
                 f"回调配置：LHOST={lhost or '未指定（以记录中的实际地址为准）'}，"
@@ -188,15 +197,48 @@ async def generate_client_report(
                 f"漏洞台账（含真实请求/响应与逐字证据，以此为准，不要改写证据原文）：\n{ledger[:9000] or '（本次未落账）'}\n\n"
                 f"真实执行事件流（工具调用/输出/结果，可能被截断）：\n{transcript}"
             )
-            resp = await client.chat.completions.create(
-                model=provider.get("model") or "deepseek-chat",
-                messages=[
-                    {"role": "system", "content": CLIENT_REPORT_SYSTEM},
-                    {"role": "user", "content": user},
-                ],
-                temperature=0.2,
-            )
-            md = (resp.choices[0].message.content or "").strip()
+            # 报告同样走模型候选链：主模型满并发/429 时换同类模型重试，
+            # 整链都忙才退回事件流模板兜底（报告不能因为一次 429 就变成模板）。
+            cands = model_chain.candidates(provider) or [{
+                "provider": provider.get("id", ""), "base_url": provider["base_url"],
+                "api_key": provider["api_key"],
+                "model": provider.get("model") or "deepseek-chat",
+            }]
+            last_err: Exception | None = None
+            for idx, cand in enumerate(cands[: max(1, int(model_chain.chain_cfg().get("max_switch", 3)) + 1)]):
+                try:
+                    client = AsyncOpenAI(
+                        base_url=cand["base_url"], api_key=cand["api_key"], timeout=180,
+                        max_retries=0,
+                    )
+                    resp = await client.chat.completions.create(
+                        model=cand["model"],
+                        messages=[
+                            {"role": "system", "content": CLIENT_REPORT_SYSTEM},
+                            {"role": "user", "content": user},
+                        ],
+                        temperature=0.2,
+                    )
+                    md = (resp.choices[0].message.content or "").strip()
+                    if md:
+                        break
+                except Exception as e:
+                    last_err = e
+                    if not model_chain.is_rate_limited(e):
+                        raise
+                    if idx + 1 >= len(cands):
+                        raise
+                    wait_s = 0.0 if model_chain.is_capacity(e) else model_chain.suggest_wait(e)
+                    events.manager.emit(tid, "tool.output", {
+                        "stream": "stderr",
+                        "chunk": (f"[report] {cand['model']} 繁忙（{type(e).__name__}），"
+                                  f"改用 {cands[idx + 1]['model']} 生成报告…\n"),
+                    })
+                    if wait_s > 0:
+                        import asyncio as _asyncio
+                        await _asyncio.sleep(min(wait_s, 15))
+            if not md and last_err is not None:
+                raise last_err
         except Exception as e:
             md = ""
             events.manager.emit(tid, "tool.output", {

@@ -14,7 +14,7 @@ import logging
 
 from openai import AsyncOpenAI
 
-from . import config, skill_kb
+from . import config, model_chain, skill_kb
 from .runtime_settings import runtime
 
 log = logging.getLogger("skill_qa")
@@ -104,11 +104,48 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
         }
 
     model = provider.get("model") or config.settings.llm_model
-    client = AsyncOpenAI(
-        base_url=provider["base_url"],
-        api_key=provider["api_key"],
-        timeout=config.settings.llm_timeout,
-    )
+
+    # d359 模型候选链：问答同样享受“满并发/429 自动换同类模型”，避免免费端点
+    # 单模型并发满时用户只看到一句 429。调用一次失败换一个候选，整链忙才报错。
+    cands = model_chain.candidates(provider)
+    if not cands:
+        cands = [{"provider": provider.get("id", ""), "base_url": provider["base_url"],
+                  "api_key": provider["api_key"], "model": model}]
+    clients: dict[tuple[str, str], AsyncOpenAI] = {}
+    state = {"current": cands[0], "switched": 0}
+    max_switch = int(model_chain.chain_cfg().get("max_switch", 3) or 3)
+
+    def _client_for(cand: dict) -> AsyncOpenAI:
+        ck = (cand["base_url"], cand["api_key"])
+        cli = clients.get(ck)
+        if cli is None:
+            cli = AsyncOpenAI(base_url=cand["base_url"], api_key=cand["api_key"],
+                              timeout=config.settings.llm_timeout)
+            clients[ck] = cli
+        return cli
+
+    async def _chat(**kwargs):
+        """一次非流式 chat，命中限流时按候选链换同类模型重试。"""
+        while True:
+            cur = state["current"]
+            try:
+                return await _client_for(cur).chat.completions.create(
+                    model=cur["model"], **kwargs
+                )
+            except Exception as exc:
+                if not (model_chain.is_rate_limited(exc) and state["switched"] < max_switch):
+                    raise
+                nxt = model_chain.next_candidate(cur, provider)
+                if not nxt:
+                    raise
+                wait_s = 0.0 if model_chain.is_capacity(exc) else model_chain.suggest_wait(exc)
+                state["current"] = nxt[0]
+                state["switched"] += 1
+                log.info("qa 模型切换 %s/%s → %s/%s（第 %d 次）",
+                         cur["provider"], cur["model"],
+                         nxt[0]["provider"], nxt[0]["model"], state["switched"])
+                if wait_s > 0:
+                    await asyncio.sleep(min(wait_s, 15))
 
     messages: list[dict] = [{"role": "system", "content": QA_SYSTEM}]
     for h in (history or [])[-MAX_HISTORY:]:
@@ -123,8 +160,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
 
     try:
         for _round in range(MAX_TOOL_ROUNDS):
-            resp = await client.chat.completions.create(
-                model=model,
+            resp = await _chat(
                 messages=messages,
                 tools=skill_kb.TOOL_SCHEMAS,
                 tool_choice="auto",
@@ -140,7 +176,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
                     "answer": text,
                     "sources": _dedup_sources(sources),
                     "tools": tool_names,
-                    "model": model,
+                    "model": state["current"]["model"],
                 }
 
             for tc in msg.tool_calls:
@@ -162,16 +198,14 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
             "role": "user",
             "content": "检索轮次已达上限，请基于上面已获取的技能资料直接给出最终中文回答；资料不足处明确说明。",
         })
-        resp = await client.chat.completions.create(
-            model=model, messages=messages, temperature=0.2
-        )
+        resp = await _chat(messages=messages, temperature=0.2)
         text = (resp.choices[0].message.content or "").strip()
         return {
             "ok": True,
             "answer": text or "检索轮次过多，请把问题拆小后重试。",
             "sources": _dedup_sources(sources),
             "tools": tool_names,
-            "model": model,
+            "model": state["current"]["model"],
             "truncated": True,
         }
 

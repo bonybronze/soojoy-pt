@@ -10,8 +10,8 @@ const STATUS_CN = {
   error: "错误", stopped: "已停止", blocked: "已拦截",
 };
 const VIEW_TITLES = {
-  terminal: "终端工作台", dash: "仪表盘", scan: "自动渗透测试", tasks: "任务中心", ask: "AI 技能问答",
-  tools: "Kali 工具库", proxy: "网络代理 / VPN", reports: "报告中心", followup: "二次渗透", help: "使用说明", settings: "设置", intranet: "内网横向渗透测试", hosts: "维护列表",
+  terminal: "终端工作台", dash: "仪表盘", scan: "自动渗透测试", tasks: "任务中心", ask: "AI 助手",
+  tools: "Kali 工具库", proxy: "网络代理 / VPN", wifi: "WiFi 审计", reports: "报告中心", followup: "二次渗透", help: "使用说明", settings: "设置", intranet: "内网横向渗透测试", hosts: "维护列表",
   "notify-mail": "邮件通知", "notify-call": "电话通知", update: "系统更新", feedback: "意见反馈",
 };
 
@@ -778,7 +778,9 @@ class Terminal {
         const tierTxt = tierCn
           ? ` · ${tierCn}档${d.turns ? "（最多 " + esc(d.turns) + " 轮）" : ""}`
           : (d.depth ? ` · 深度 ${esc(d.depth)}` : "");
+        const prov = d.provider_label || d.provider || "";
         line("ev-banner", `▶ ${mode}启动 · 目标 ${esc(d.target || "-")}` +
+          (prov ? ` · 厂商 ${esc(prov)}` : "") +
           (d.model ? ` · 模型 ${esc(d.model)}` : "") + tierTxt);
         break;
       }
@@ -869,10 +871,29 @@ class Terminal {
           (d.hint ? `<div style="margin-top:6px;color:var(--amber)">建议：${esc(d.hint)}</div>` : "") +
           fuInlineBtn(this.tid));
         break;
+      case "agent.model_switch":
+        line("ev-banner warn", "⇄ 模型繁忙，已自动换用同类模型：" + esc(d.from || "") + " → " +
+          esc(d.to || "") + (Number(d.wait) > 0 ? "（等待 " + d.wait + " 秒后切换）" : "") +
+          "，第 " + (d.switch || 1) + "/" + (d.max || 3) + " 次切换");
+        break;
       case "agent.retry":
         line("ev-banner warn", "↻ 模型服务暂时异常（" + esc(d.message || "可重试错误") +
           "），正在自动重试 " + (d.attempt || 1) + "/" + (d.max || 3) +
           "，" + (d.wait || 2) + " 秒后继续…");
+        break;
+      case "honeypot.detected": {
+        const lvl = d.level === "confirmed" ? "已确认蜜罐" : "高度疑似蜜罐";
+        line("ev-block", "⚠ 蜜罐告警 · " + lvl + " · 目标 " + esc(d.target || "-") +
+          "\n判定：" + esc(d.reason || "-") +
+          (d.evidence ? "\n证据：" + esc(String(d.evidence).slice(0, 600)) : "") +
+          (d.file ? "\n证据文件：" + esc(d.file) : "") +
+          "\n已立即停止本次测试，后续命令不会再执行。");
+        TC.running = false;
+        try { setTcRunningUI(false); } catch (e) { /* ignore */ }
+        break;
+      }
+      case "honeypot.stop":
+        line("ev-banner warn", "■ 蜜罐急停已生效：" + esc(d.reason || "检测到蜜罐") + fuInlineBtn(this.tid));
         break;
       case "task.stopped":
         line("ev-banner warn", "■ 任务已停止：" + esc(d.reason || "用户操作") + fuInlineBtn(this.tid));
@@ -1014,6 +1035,16 @@ class Terminal {
       }
       return;
     }
+    if (type === "agent.model_switch") {
+      // 满并发 429 已自动换同类模型：重置等待计时并说明换到了哪个模型。
+      this.activityStart = Date.now();
+      const tx = this.activityEl.querySelector(".act-text");
+      if (tx) {
+        tx.dataset.slow = "0";
+        tx.textContent = `原模型繁忙，已换用 ${(d && d.to) || "同类模型"} 继续（第 ${(d && d.switch) || 1}/${(d && d.max) || 3} 次切换）…`;
+      }
+      return;
+    }
     if (type === "agent.retry") {
       // 模型服务商瞬时 5xx/限流：重置等待计时并提示自动重试，避免被误判为卡死。
       this.activityStart = Date.now();
@@ -1079,6 +1110,7 @@ const EVENT_TYPES = [
   "tool.call", "tool.start", "tool.output", "tool.heartbeat", "tool.result",
   "tool.blocked", "tool.error", "scan.step", "report.ready", "report.generating",
   "task.tokens", "task.done", "task.error", "task.stopped",
+  "honeypot.detected", "honeypot.stop",
   "notify.mail", "notify.call", "notify.skipped", "notify.hint",
   "host.active", "host.pending", "host.register_error",
 ];
@@ -1215,6 +1247,7 @@ function renderOverlay(v) {
   if (v === "ask") initAskView();
   if (v === "hosts") initHostsView();
   if (v === "proxy") initProxyView();
+  if (v === "wifi") initWifiView();
   if (v === "notify-mail" || v === "notify-call") loadNotifyConfig();
   if (v === "update") loadUpdateView();
   if (v === "dash") { loadTasks(); loadReports(); }
@@ -2544,8 +2577,8 @@ async function loadReports() {
         <td class="mono">${esc(fmtSize(rp.size))}</td>
         <td>
           <a class="mini" target="_blank" rel="noopener" href="${esc(rp.html_url + "&inline=1")}">在线查看</a>
-          <a class="mini" href="${esc(rp.md_url)}" download>MD</a>
           <a class="mini" href="${esc(rp.html_url)}" download>HTML</a>
+          <a class="mini ghost" href="${esc(rp.md_url)}" download title="Markdown 源文件">MD</a>
           <button type="button" class="mini" data-fu-auto="${esc(rp.id)}">自动续打</button>
           <button type="button" class="mini" data-fu-manual="${esc(rp.id)}">手动续打</button>
         </td>`;
@@ -5433,6 +5466,9 @@ const TCM = {
       }, 30);
       return;
     }
+    // d359：每个有独立页面（section#view-xxx）的导航按钮，点击直接开交互页（透明叠在主站 GIF 上），
+    // 不再把菜单塞进终端；终端里手动输入的同类命令（tasks/reports/settings…）功能完全保留。
+    if ($("view-" + v) && v !== "terminal") { renderOverlay(v); return; }
     // 只读问答是独立页面：不占终端、不受扫描任务运行态（TC.running）阻塞，也不在终端回显命令。
     if (v === "proxy") { renderOverlay("proxy"); return; }
     if (v === "ask") { renderOverlay("ask"); return; }
@@ -6148,7 +6184,8 @@ const TCM = {
         tagText: "HTML", tagCls: "ok",
         actions: [
           { label: "打开", primary: true, onClick: () => this.openReport(rp) },
-          { label: "MD", onClick: () => this.downloadUrl(rp.md_url) },
+          { label: "HTML", onClick: () => this.downloadUrl(rp.html_url) },
+          { label: "MD源文件", onClick: () => this.downloadUrl(rp.md_url) },
         ],
         onClick: () => this.openReport(rp),
       });
@@ -8467,19 +8504,115 @@ const AskUI = {
       const del = e.target.closest("[data-del]");
       if (del) this.remove(del.dataset.del);
     });
+    // d359：自定义测试流程（AI 助手页直接建任务，按用户写的步骤执行）
+    this.bindFlow();
     this.welcome();
     this.refreshStats();
     this.loadCustom();
   },
+  /* ---------- d359 自定义测试流程 ---------- */
+  bindFlow() {
+    const tg = $("ask-flow-toggle");
+    if (tg) {
+      tg.addEventListener("click", () => {
+        const body = $("ask-flow-body");
+        body.hidden = !body.hidden;
+        tg.textContent = body.hidden ? "展开" : "收起";
+      });
+    }
+    const tpl = $("ask-flow-tpl");
+    if (tpl) {
+      tpl.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-tpl]");
+        if (b) this.applyFlowTpl(b.dataset.tpl);
+      });
+    }
+    const seg = $("ask-flow-tier");
+    if (seg) {
+      seg.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-t]");
+        if (!b) return;
+        state.askFlowTier = b.dataset.t;
+        $$("#ask-flow-tier button").forEach((x) => x.classList.toggle("active", x === b));
+      });
+    }
+    const run = $("ask-flow-run");
+    if (run) run.addEventListener("click", () => this.runFlow());
+  },
+  applyFlowTpl(kind) {
+    const t = $("ask-flow-text");
+    if (!t) return;
+    const tpls = {
+      recon: "1) 存活探测与 DNS 解析（ping / nmap -sn）\n2) 常见端口与服务版本识别（nmap -sV 前 1000 端口）\n3) Web 指纹与目录/敏感文件扫描（whatweb、常见路径）\n4) 汇总开放服务与风险点，给出下一步建议与报告",
+      web: "1) 先确认 Web 服务与指纹（响应头、首页、框架/中间件版本）\n2) 目录与备份文件枚举，找后台/上传/接口入口\n3) 按指纹优先验证 SQLi / XSS / SSRF / 文件上传 / 越权（每条漏洞给可复现请求包）\n4) 验证成功即固定 PoC 与证据，最后出报告与修复建议",
+      brute: "1) 找出可登录入口（后台、SSH、FTP、数据库、Web 登录框）\n2) 先用小字典低速率验证弱口令（每服务限速，避免打挂业务）\n3) 命中后验证权限与可到达范围，记录明文凭据与来源\n4) 给出整改建议（改密、MFA、登录锁定、限速）并出报告",
+      full: "1) 侦察：存活、端口、服务版本、Web 指纹\n2) 信息收集：目录/敏感文件/子域与旁站\n3) 漏洞验证：优先高影响（SQLi、上传、SSRF、越权、反序列化），每条给可复现请求包\n4) 弱口令与凭据复用（低速率、小字典）\n5) 利用与证据固定：命令执行、反弹 shell 复现、明文凭据与哈希\n6) 权限维持与维护列表登记（拿到通道必须入库）\n7) 输出中文总结与客户报告（风险评级、修复建议）",
+      retest: "1) 读取历史报告里的漏洞清单与 PoC\n2) 逐条复测是否仍可利用或已修复，记录变化\n3) 对仍可利用项做进一步验证（影响面、可利用链）\n4) 输出复测结论与整改优先级",
+    };
+    t.value = tpls[kind] || tpls.full;
+    t.focus();
+  },
+  async runFlow() {
+    const target = ($("ask-flow-target").value || "").trim();
+    const flow = ($("ask-flow-text").value || "").trim();
+    if (!target) { toast("先填授权目标（域名 / IP / URL）", "warn"); return; }
+    if (!flow) { toast("先在流程框里写步骤，或点一个模板填充", "warn"); return; }
+    const btn = $("ask-flow-run");
+    const old = btn.textContent;
+    btn.disabled = true; btn.textContent = "正在启动…";
+    try {
+      // 1) 自动加白（子域 + 同 C 段旁站），失败不阻断但提示
+      let added = [];
+      try {
+        const r = await api("/api/allowlist/expand", {
+          method: "POST",
+          body: JSON.stringify({ target, subdomains: true, c_segment: true, dry_run: false }),
+        });
+        const res = r.result || r;
+        added = (res.added || []).map((x) => (typeof x === "string" ? x : (x.value || x.target || x.item || "")));
+      } catch (e) {
+        toast("白名单扩展失败（" + (e.message || "被拦截") + "），继续按原目标尝试", "warn", 5000);
+      }
+      const skills = (typeof AI_DEFAULT_SKILLS !== "undefined" && Array.isArray(AI_DEFAULT_SKILLS)) ? AI_DEFAULT_SKILLS : [];
+      const prompt = "严格按下面这份人工指定的测试流程执行（这是用户自定义流程，优先于默认打法顺序；"
+        + "某一步不适用就说明原因并明确跳过，不得省略步骤编号，也不得自行扩展流程之外的动作）：\n"
+        + flow + "\n\n"
+        + "硬性要求：每步先说明意图再执行；所有操作限定在授权白名单（含子域/同 C 段）内；"
+        + "发现可利用点必须复现并固定证据（完整请求包/PoC、明文凭据、命令输出）；"
+        + "结束输出中文总结（目标、开放服务、漏洞、凭据、利用结果）并生成客户报告。";
+      const tier = state.askFlowTier || "standard";
+      const chat = await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({ target, prompt, skills, preset: "", tier }),
+      });
+      const tid = chat.task_id;
+      if (!tid) { toast("启动失败：未返回任务编号", "err"); return; }
+      toast("已按自定义流程启动任务 " + String(tid).slice(-6) + (added.length ? "（新加白 " + added.length + " 项）" : ""), "ok", 4200);
+      // 回到终端看实时数据流（终端命令功能照旧可用）
+      state.scanTid = tid;
+      state.termTaskTid = tid;
+      switchView("terminal", { reset: true });
+      openStream(tid, tcScanTerm, scanHooks());
+      TC.running = true;
+      setTcRunningUI(true);
+      $("tc-state").textContent = "自定义流程执行中…";
+      setTimeout(focusTcInput, 320);
+      loadTasks();
+    } catch (e) {
+      toast("启动失败：" + (e.message || "未知错误"), "err", 6000);
+    } finally {
+      btn.disabled = false; btn.textContent = old;
+    }
+  },
   welcome() {
     this.msgs.innerHTML = "";
-    this.addMsg("ai", "你好，我是技能问答助手。我只能检索和讲解本地安全技能库（含攻防、PHP 代码审计、蓝队取证与应急等），不会执行命令，也不会扫描或连接任何目标。\n\n可以直接问我，例如：SQL 注入有哪些打法、PHP 代码审计先看哪些点、webshell 怎么排查。");
+    this.addMsg("ai", "你好，我是 SOOJOY.AI 助手。\n\n① 提问：我能检索并讲解本地安全技能库（攻防、PHP 代码审计、蓝队取证与应急等），这种模式只读、不执行命令。\n② 动手：展开上方「自定义测试流程」，填目标 + 按步骤写流程（或点模板），点执行就按你写的流程建任务，命令与证据全程可见。\n\n想先聊聊打法，可以直接问：SQL 注入有哪些打法、PHP 代码审计先看哪些点、shell 到手后怎么收集信息。");
   },
   addMsg(role, text, opts = {}) {
     const wrap = el("div", "ask-msg " + role + (opts.error ? " error" : ""));
     if (role === "ai") {
       const meta = el("div", "ask-meta");
-      meta.textContent = opts.meta || "技能问答 · 只读";
+      meta.textContent = opts.meta || "AI · 只读";
       wrap.appendChild(meta);
     }
     const bubble = el("div", "ask-bubble");
@@ -8533,7 +8666,7 @@ const AskUI = {
       if (r.ok) {
         const meta = (r.tools && r.tools.length)
           ? "已调用：" + Array.from(new Set(r.tools)).map((t) => toolLabel[t] || t).join("、")
-          : "技能问答 · 只读";
+          : "AI · 只读";
         this.addMsg("ai", r.answer || "（模型未返回内容）", { sources: r.sources || [], meta });
         this.history.push({ role: "assistant", content: r.answer || "" });
         if (this.history.length > 20) this.history = this.history.slice(-20);
@@ -9231,19 +9364,11 @@ const NoviceUI = {
   close() { $("novice-app").hidden = true; },
 
   renderQuick() {
+    // d362：无障碍模式不再摆预设问题（会挡视野、还带横向滚动条），保持界面干净。
     const q = $("nv-quick");
-    const chips = [
-      { t: "🎯 测一个已授权目标", act: () => { const ta = $("nv-input"); ta.value = "http://"; ta.focus(); ta.setSelectionRange(7, 7); } },
-      { t: "SQL 注入怎么防御？", act: () => this.askQa("SQL 注入漏洞应该如何防御？请给出开发、配置和测试层面的建议。") },
-      { t: "弱口令爆破原理", act: () => this.askQa("请解释弱口令爆破的原理，以及企业应如何防护。") },
-    ];
-    q.innerHTML = "";
-    chips.forEach((c) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "nv-chip"; b.textContent = c.t;
-      b.addEventListener("click", c.act);
-      q.appendChild(b);
-    });
+    if (q) { q.innerHTML = ""; q.hidden = true; }
+    const tg = document.getElementById("nv-quick-toggle");
+    if (tg) tg.remove();
   },
 
   welcome() {
@@ -9332,6 +9457,12 @@ const NoviceUI = {
     const text = ta.value.trim();
     if (!text) return;
     ta.value = ""; ta.style.height = "auto";
+    // d359：发第一条就把预设问题收起，手机上不再遮挡对话视野；需要时可点「展开预设」。
+    if (document.body.classList.contains("nv-quick-collapsed") === false) {
+      document.body.classList.add("nv-quick-collapsed");
+      const tg = document.getElementById("nv-quick-toggle");
+      if (tg) tg.textContent = "展开预设";
+    }
     this.addUser(text);
     const mt = text.match(NV_TARGET_RE);
     const verb = /(测|扫描|渗透|挖|漏洞|爆破|攻击|nmap|sqlmap|查一下|看看|帮我|打|验证|检测)/i.test(text);
@@ -9691,9 +9822,15 @@ const NoviceUI = {
         case "report.generating": ui.set("run", "正在生成报告…"); break;
         case "report.ready": ui.showReport(); ui.set("done", "报告已生成"); break;
         case "agent.final": if (data.text) ui.log(String(data.text).slice(0, 1500)); break;
+        case "agent.model_switch": ui.log("⇄ 模型繁忙，已自动换用同类模型：" + ((data && data.from) || "") + " → " + ((data && data.to) || "") + "（第 " + ((data && data.switch) || 1) + "/" + ((data && data.max) || 3) + " 次）"); break;
         case "agent.retry": ui.log("↻ 模型服务暂时异常，正在自动重试第 " + (data.attempt || 1) + "/" + (data.max || 3) + " 次…"); break;
         case "task.done": ui.finish("done", "已完成"); break;
         case "task.stopped": ui.finish("stop", "已停止"); break;
+        case "honeypot.detected":
+          ui.finish("err", "蜜罐·已急停");
+          ui.log("⚠ 检测到" + (data.level === "confirmed" ? "已确认" : "疑似") + "蜜罐，已立即停止：" +
+            (data.reason || "") + (data.evidence ? "\n证据：" + String(data.evidence).slice(0, 400) : ""));
+          break;
         case "task.error":
           ui.finish("err", "失败");
           ui.log("✗ " + (data.message || data.error || "任务失败") + (data.hint ? "：" + data.hint : ""));
@@ -9744,3 +9881,485 @@ async function switchUiMode(mode) {
   const btn = document.getElementById("btn-ui-mode");
   if (btn) btn.addEventListener("click", () => switchUiMode("novice"));
 })();
+
+/* ================= d363 WiFi 审计（无线自检 / AP 扫描 / 抓包与爆破命令） =================
+   只做检测与扫描读数据；抓包/爆破命令拼好后送进终端实时执行，方便看输出、随时 Ctrl+C。
+   所有输入先本地校验（BSSID / 信道 / 接口 / 输出名 / 路径），再拼命令，避免半角分号等注入。 */
+const WifiUI = {
+  bound: false,
+  status: null,
+  tier: "standard",
+  lastCmd: { cap: "", crack: "", deauth: "", gpu: "" },
+
+  $(id) { return document.getElementById(id); },
+
+  bind() {
+    if (this.bound) return;
+    this.bound = true;
+    const on = (id, fn) => { const el = this.$(id); if (el) el.addEventListener("click", fn); };
+    on("wf-btn-check", () => this.loadStatus(true));
+    on("wf-btn-scan", () => this.scan());
+    on("wf-btn-cap", () => this.previewCapture());
+    on("wf-btn-cap-run", () => this.runCapture());
+    on("wf-btn-crack", () => this.previewCrack());
+    on("wf-btn-crack-run", () => this.runCrack());
+    on("wf-btn-crack-prep", () => this.prepDict());
+    on("wf-btn-deauth", () => this.autoHandshake());
+    on("wf-btn-deauth-once", () => this.deauthOnce());
+    on("wf-btn-gpu", () => this.loadGpu(true));
+    on("wf-btn-gpu-prep", () => this.gpuPrep());
+    on("wf-btn-gpu-gen", () => this.previewGpu());
+    on("wf-btn-gpu-run", () => this.runGpu());
+    on("wf-btn-gpu-show", () => this.showGpu());
+    on("wf-btn-stage", () => this.stageCrack());
+    on("wf-btn-dict", () => this.pullDict());
+    on("wf-btn-dict-list", () => this.toTerminal("ls -lh /data/wifi/wordlists 2>/dev/null | tail -20", "下面是 /data/wifi/wordlists 里已有的字典"));
+    on("wf-btn-ai", () => this.aiStart());
+    const tierSeg = this.$("wf-ai-tier");
+    if (tierSeg) {
+      tierSeg.addEventListener("click", (ev) => {
+        const b = ev.target.closest("button[data-t]");
+        if (!b) return;
+        this.tier = b.dataset.t;
+        tierSeg.querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+      });
+    }
+    const body = this.$("wf-ap-body");
+    if (body) {
+      body.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("button[data-bssid]");
+        if (!btn) return;
+        const bssid = btn.dataset.bssid || "";
+        const chan = btn.dataset.chan || "";
+        if (this.$("wf-cap-bssid")) this.$("wf-cap-bssid").value = bssid;
+        if (this.$("wf-cap-chan")) this.$("wf-cap-chan").value = chan;
+        const ifaceEl = this.$("wf-iface");
+        const iface = ifaceEl ? (ifaceEl.value || "").trim() : "";
+        if (iface && this.$("wf-cap-iface")) this.$("wf-cap-iface").value = /mon$/.test(iface) ? iface : iface + "mon";
+        const ssid = btn.dataset.ssid || "ap";
+        if (this.$("wf-cap-name")) this.$("wf-cap-name").value = ssid.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "ap";
+        toast("已填入抓包表单：BSSID " + bssid + (chan ? " · 信道 " + chan : ""), "ok", 3000);
+        const card = this.$("wf-cap-bssid");
+        if (card && card.scrollIntoView) card.scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+    }
+  },
+
+  err(id, msg) {
+    const box = this.$(id);
+    if (!box) return;
+    box.textContent = msg || "";
+    box.style.display = msg ? "block" : "none";
+  },
+
+  async loadStatus(manual) {
+    const badge = this.$("wf-health");
+    if (badge) { badge.textContent = "检测中…"; badge.className = "badge"; }
+    if (manual) this.err("wf-scan-err", "");
+    try {
+      const r = await api("/api/wifi/status");
+      this.status = r;
+      this.renderStatus(r);
+    } catch (e) {
+      if (badge) { badge.textContent = "✗ 检测失败"; badge.className = "badge err"; }
+      const note = this.$("wf-note");
+      if (note) note.textContent = e.message || "Kali 侧不可达";
+    }
+  },
+
+  renderStatus(r) {
+    const badge = this.$("wf-health");
+    const ok = !!(r && r.ok && r.wireless);
+    if (badge) {
+      badge.textContent = !r || !r.ok ? "✗ 检测失败" : (r.wireless ? "✓ 无线接口就绪" : "⚠ 无无线网卡");
+      badge.className = "badge" + (ok ? " ok" : " warn");
+    }
+    const ifaces = (r && r.ifaces) || [];
+    if (this.$("wf-ifaces")) this.$("wf-ifaces").textContent = ifaces.length ? ifaces.join("  ") : "—";
+    if (this.$("wf-ifaces-meta")) {
+      this.$("wf-ifaces-meta").textContent = ifaces.length
+        ? (r.monitor ? "支持 monitor 模式" : "未检测到 monitor 模式能力")
+        : "无无线接口（见下方说明）";
+    }
+    const tools = (r && r.tools) || {};
+    const keys = ["iw", "nmcli", "airmon-ng", "airodump-ng", "aircrack-ng", "hcxdumptool"];
+    const have = keys.filter((k) => tools[k]);
+    if (this.$("wf-tools")) this.$("wf-tools").textContent = have.length + " / " + keys.length;
+    if (this.$("wf-tools-meta")) {
+      this.$("wf-tools-meta").textContent = have.length ? "已装：" + have.join(" ") : "缺抓包/爆破工具（Kali 工具库可安装）";
+    }
+    const note = this.$("wf-note");
+    if (note) note.textContent = (r && r.note) || "";
+    // 扫描与抓包的默认接口取第一块无线网卡，省一次手输。
+    if (ifaces.length) {
+      if (this.$("wf-iface") && !this.$("wf-iface").value.trim()) this.$("wf-iface").value = ifaces[0];
+      if (this.$("wf-cap-iface") && !this.$("wf-cap-iface").value.trim()) this.$("wf-cap-iface").value = ifaces[0] + "mon";
+    }
+  },
+
+  async scan() {
+    const btn = this.$("wf-btn-scan");
+    const meta = this.$("wf-scan-meta");
+    const iface = (this.$("wf-iface").value || "").trim();
+    this.err("wf-scan-err", "");
+    if (iface && !/^[A-Za-z0-9_.-]{1,16}$/.test(iface)) {
+      this.err("wf-scan-err", "接口名只能是字母、数字、下划线、点、短横线（≤16 字符）");
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "扫描中…"; }
+    if (meta) meta.textContent = "扫描中（通常 5–40 秒，取决于网卡与周边 AP 数量）";
+    try {
+      const r = await api("/api/wifi/scan" + (iface ? "?iface=" + encodeURIComponent(iface) : ""));
+      this.renderAps(r);
+      if (meta) meta.textContent = "共 " + (r.count || 0) + " 个 AP · 数据源 " + (r.source || "-");
+    } catch (e) {
+      this.err("wf-scan-err", e.message || "扫描失败");
+      if (meta) meta.textContent = "";
+      this.renderAps({ ok: false, items: [] });
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "扫描附近 AP"; }
+    }
+  },
+
+  renderAps(r) {
+    const body = this.$("wf-ap-body");
+    if (!body) return;
+    const items = (r && r.items) || [];
+    if (!items.length) {
+      body.innerHTML = '<tr><td colspan="6" class="dim">' + esc((r && r.error) || "没有扫到 AP") + "</td></tr>";
+      return;
+    }
+    body.innerHTML = items.map((a) => {
+      const ssid = esc(a.ssid || "");
+      const sig = Number(a.signal) || 0;
+      const bars = sig >= -55 ? "强" : sig >= -70 ? "中" : "弱";
+      return "<tr>" +
+        '<td class="mono">' + ssid + "</td>" +
+        '<td class="mono">' + esc(a.bssid) + "</td>" +
+        '<td class="mono">' + esc(a.chan || "-") + "</td>" +
+        '<td class="mono">' + sig + ' dBm · ' + bars + "</td>" +
+        '<td class="mono">' + esc(a.sec || "未知") + "</td>" +
+        '<td><button class="btn btn-sm" type="button" data-bssid="' + esc(a.bssid) + '" data-chan="' + esc(a.chan || "") + '" data-ssid="' + ssid + '">抓包</button></td>' +
+        "</tr>";
+    }).join("");
+  },
+
+  _bssid(v) { return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test((v || "").trim()); },
+  _iface(v) { return /^[A-Za-z0-9_.-]{1,16}$/.test((v || "").trim()); },
+  _path(v) { return /^\/[A-Za-z0-9_./-]{1,180}$/.test((v || "").trim()); },
+
+  buildCapture() {
+    const bssid = (this.$("wf-cap-bssid").value || "").trim();
+    const chan = (this.$("wf-cap-chan").value || "").trim();
+    const iface = (this.$("wf-cap-iface").value || "").trim();
+    const name = (this.$("wf-cap-name").value || "").trim();
+    this.err("wf-cap-err", "");
+    if (!this._bssid(bssid)) { this.err("wf-cap-err", "BSSID 格式应为 AA:BB:CC:DD:EE:FF"); return null; }
+    if (chan && !/^\d{1,3}$/.test(chan)) { this.err("wf-cap-err", "信道应为 1–196 的数字"); return null; }
+    if (!this._iface(iface)) { this.err("wf-cap-err", "请填 monitor 接口名，如 wlan0mon"); return null; }
+    if (name && !/^[A-Za-z0-9_-]{1,32}$/.test(name)) { this.err("wf-cap-err", "输出名只能用字母、数字、下划线、短横线"); return null; }
+    const out = "/data/wifi/" + (name || "wifi-cap");
+    const cmd = "mkdir -p /data/wifi && airodump-ng" + (chan ? " -c " + chan : "") +
+      " --bssid " + bssid.toLowerCase() + " -w " + out + " " + iface;
+    return cmd;
+  },
+
+  previewCapture() {
+    const cmd = this.buildCapture();
+    if (!cmd) return;
+    this.lastCmd.cap = cmd;
+    if (this.$("wf-cap-cmd")) this.$("wf-cap-cmd").textContent = cmd;
+  },
+
+  runCapture() {
+    const cmd = this.buildCapture();
+    if (!cmd) return;
+    this.lastCmd.cap = cmd;
+    if (this.$("wf-cap-cmd")) this.$("wf-cap-cmd").textContent = cmd;
+    this.toTerminal(cmd, "抓包命令已在终端执行：抓到握手后按 Ctrl+C 停止，文件在 /data/wifi/");
+  },
+
+  buildCrack() {
+    const cap = (this.$("wf-crack-cap").value || "").trim();
+    const dict = (this.$("wf-crack-dict").value || "").trim();
+    const bssid = (this.$("wf-cap-bssid").value || "").trim();
+    this.err("wf-crack-err", "");
+    if (!this._path(cap)) { this.err("wf-crack-err", "握手包路径需为绝对路径且只含字母数字 _ . / -，如 /data/wifi/ap-01.cap"); return null; }
+    if (!this._path(dict)) { this.err("wf-crack-err", "字典路径需为绝对路径且只含字母数字 _ . / -，如 /usr/share/wordlists/rockyou.txt"); return null; }
+    const cmd = "aircrack-ng -w " + dict + (this._bssid(bssid) ? " -b " + bssid.toLowerCase() : "") + " " + cap;
+    return cmd;
+  },
+
+  previewCrack() {
+    const cmd = this.buildCrack();
+    if (!cmd) return;
+    this.lastCmd.crack = cmd;
+    if (this.$("wf-crack-cmd")) this.$("wf-crack-cmd").textContent = cmd;
+  },
+
+  runCrack() {
+    const cmd = this.buildCrack();
+    if (!cmd) return;
+    this.lastCmd.crack = cmd;
+    if (this.$("wf-crack-cmd")) this.$("wf-crack-cmd").textContent = cmd;
+    this.toTerminal(cmd, "字典校验已在终端执行：命中会直接打印明文口令，长字典可能跑很久，可随时 Ctrl+C");
+  },
+
+  prepDict() {
+    const cmd = 'mkdir -p /data/wifi /data/wifi/wordlists && ' +
+      'if [ -f /usr/share/wordlists/rockyou.txt ]; then echo "rockyou 已就绪：/usr/share/wordlists/rockyou.txt"; ' +
+      'elif [ -f /usr/share/wordlists/rockyou.txt.gz ]; then gunzip -k -f /usr/share/wordlists/rockyou.txt.gz && echo "已解压到 /usr/share/wordlists/rockyou.txt"; ' +
+      'else echo "未内置 rockyou：可上传自己的字典到 /data/wifi/wordlists/"; fi';
+    this.toTerminal(cmd, "正在准备字典与目录，完成后回本页填字典路径");
+  },
+
+  /* ---------- 自动踢线（deauth）：逼客户端重连，握手才会出现 ---------- */
+  _num(v, def, min, max) {
+    const n = parseInt((v || "").trim(), 10);
+    if (!isFinite(n)) return def;
+    return Math.max(min, Math.min(max, n));
+  },
+
+  _capFields() {
+    const g = (id) => { const el = this.$(id); return el ? (el.value || "").trim() : ""; };
+    const bssid = g("wf-cap-bssid"), chan = g("wf-cap-chan"), iface = g("wf-cap-iface");
+    const name = g("wf-cap-name"), client = g("wf-cap-client");
+    const deauth = this._num(g("wf-cap-deauth"), 5, 1, 20);
+    const rounds = this._num(g("wf-cap-rounds"), 3, 1, 6);
+    this.err("wf-cap-err", "");
+    if (!this._bssid(bssid)) { this.err("wf-cap-err", "BSSID 格式应为 AA:BB:CC:DD:EE:FF"); return null; }
+    if (chan && !/^\d{1,3}$/.test(chan)) { this.err("wf-cap-err", "信道应为 1–196 的数字"); return null; }
+    if (!this._iface(iface)) { this.err("wf-cap-err", "请填 monitor 接口名，如 wlan0mon"); return null; }
+    if (name && !/^[A-Za-z0-9_-]{1,32}$/.test(name)) { this.err("wf-cap-err", "输出名只能用字母、数字、下划线、短横线"); return null; }
+    if (client && !this._bssid(client)) { this.err("wf-cap-err", "客户端 MAC 格式应为 AA:BB:CC:DD:EE:FF（留空表示广播踢线）"); return null; }
+    return {
+      bssid: bssid.toLowerCase(), chan, iface,
+      name: name || "wifi-cap",
+      client: client ? client.toLowerCase() : "",
+      deauth, rounds,
+    };
+  },
+
+  deauthOnce() {
+    const f = this._capFields();
+    if (!f) return;
+    const cmd = "aireplay-ng -0 " + f.deauth + " -a " + f.bssid +
+      (f.client ? " -c " + f.client : "") + " " + f.iface;
+    this.toTerminal(cmd, "已发 " + f.deauth + " 个 deauth 包（" +
+      (f.client ? "只针对客户端 " + f.client : "对该 AP 广播，整个 AP 的客户端都会掉线几秒") +
+      "）；要抓握手，得同时让 airodump-ng 在 monitor 接口上抓包");
+  },
+
+  autoHandshake() {
+    const f = this._capFields();
+    if (!f) return;
+    const out = "/data/wifi/" + f.name;
+    const cap = out + "-01.cap";
+    const grab = "airodump-ng" + (f.chan ? " -c " + f.chan : "") +
+      " --bssid " + f.bssid + " -w " + out + " " + f.iface;
+    const kick = "aireplay-ng -0 " + f.deauth + " -a " + f.bssid +
+      (f.client ? " -c " + f.client : "") + " " + f.iface;
+    const script = [
+      "mkdir -p /data/wifi",
+      "n=0",
+      "while [ $n -lt " + f.rounds + " ]",
+      "do n=$((n+1))",
+      'echo "== 第 $n 轮：抓包约 18 秒 + 踢线 ' + f.deauth + ' 包 =="',
+      "( timeout 20 " + grab + " >/dev/null 2>&1 & )",
+      "sleep 7",
+      kick + " >/dev/null 2>&1",
+      "sleep 12",
+      'pkill -f "airodump-ng.*' + f.name + '" >/dev/null 2>&1',
+      "sleep 1",
+      'if aircrack-ng ' + cap + ' 2>&1 | grep -qiE "[1-9][0-9]* handshake"',
+      "then echo \"[OK] 已抓到握手包：" + cap + "\"; break",
+      "fi",
+      'echo "[x] 第 $n 轮没抓到握手，继续下一轮"',
+      "done",
+      "ls -l /data/wifi/" + f.name + "-*.cap 2>/dev/null | tail -3",
+    ].join("; ");
+    this.lastCmd.deauth = script;
+    this.toTerminal(script, "自动握手已开始：每轮抓 18 秒 + 踢线，最多 " + f.rounds +
+      " 轮，抓到就自动停；文件在 /data/wifi/" + f.name + "-01.cap");
+  },
+
+  /* ---------- GPU：hashcat 掩码爆破（不吃字典） ---------- */
+  async loadGpu(manual) {
+    const badge = this.$("wf-gpu-badge");
+    if (badge) { badge.textContent = "探测中…"; badge.className = "badge"; }
+    try {
+      const r = await api("/api/wifi/gpu");
+      if (badge) {
+        badge.textContent = r.has_gpu ? "✓ GPU 可用" : "⚠ 仅 CPU（PoCL）";
+        badge.className = "badge" + (r.has_gpu ? " ok" : " warn");
+      }
+      const note = this.$("wf-gpu-note");
+      if (note) note.textContent = (r.note || "").slice(0, 160);
+      this.gpu = r;
+    } catch (e) {
+      if (badge) { badge.textContent = "✗ 探测失败"; badge.className = "badge err"; }
+      const note = this.$("wf-gpu-note");
+      if (note) note.textContent = e.message || "Kali 侧不可达";
+    }
+  },
+
+  _gpuCap() {
+    const cap = (this.$("wf-gpu-cap").value || "").trim();
+    if (!this._path(cap)) { this.err("wf-gpu-err", "握手包路径需为绝对路径，如 /data/wifi/xxx-01.cap"); return ""; }
+    return cap;
+  },
+
+  gpuPrep() {
+    const cap = this._gpuCap();
+    if (!cap) return;
+    this.err("wf-gpu-err", "");
+    const cmd = "mkdir -p /data/wifi && hcxpcapngtool -o /data/wifi/wifi.22000 " + cap +
+      " && wc -l /data/wifi/wifi.22000 && head -2 /data/wifi/wifi.22000";
+    this.toTerminal(cmd, "已转换成 hashcat 22000 格式：/data/wifi/wifi.22000（行数必须 > 0）");
+  },
+
+  buildGpu() {
+    const modeEl = this.$("wf-gpu-mode");
+    const mode = modeEl ? modeEl.value : "d8";
+    const maskRaw = (this.$("wf-gpu-mask") ? this.$("wf-gpu-mask").value || "" : "").trim();
+    const ssidEl = this.$("wf-ai-ssid");
+    const ssid = ssidEl ? (ssidEl.value || "").trim() : "";
+    const sufEl = this.$("wf-gpu-suffix");
+    const suf = sufEl ? (sufEl.value || "") : "";
+    let mask = "";
+    if (mode === "d6") mask = "?d?d?d?d?d?d";
+    else if (mode === "d8") mask = "?d?d?d?d?d?d?d?d";
+    else if (mode === "d10") mask = "?d?d?d?d?d?d?d?d?d?d";
+    else if (mode === "phone") mask = "1?d?d?d?d?d?d?d?d?d?d";
+    else if (mode === "mix") mask = (ssid || maskRaw).replace(/[^A-Za-z0-9_-]/g, "") + "?d?d?d?d";
+    else mask = maskRaw;
+    if (mask && suf) mask += suf;
+    this.err("wf-gpu-err", "");
+    if (!mask) { this.err("wf-gpu-err", "自定义掩码不能为空，例如 ?u?l?l?l?d?d?d?d 或 MyWifi?d?d"); return ""; }
+    if (!/^[A-Za-z0-9?_.\- !@#]{1,72}$/.test(mask)) { this.err("wf-gpu-err", "掩码只能包含字符、数字、?d/?l/?u 等占位符、_ - . 和 ! @ #"); return ""; }
+    const cmd = "hashcat -m 22000 -a 3 /data/wifi/wifi.22000 '" + mask +
+      "' --potfile-path /data/wifi/hashcat.pot -O -w 3 --status --status-timer 15 --force";
+    this.lastCmd.gpu = cmd;
+    return cmd;
+  },
+
+  previewGpu() {
+    const cmd = this.buildGpu();
+    if (!cmd) return;
+    if (this.$("wf-gpu-cmd")) this.$("wf-gpu-cmd").textContent = cmd;
+  },
+
+  runGpu() {
+    const cmd = this.buildGpu();
+    if (!cmd) return;
+    if (this.$("wf-gpu-cmd")) this.$("wf-gpu-cmd").textContent = cmd;
+    this.toTerminal(cmd, "掩码爆破已在终端开跑；命中会直接打印明文，跑完可点「看命中结果」");
+  },
+
+  showGpu() {
+    const cmd = "hashcat -m 22000 /data/wifi/wifi.22000 --show --potfile-path /data/wifi/hashcat.pot";
+    this.toTerminal(cmd, "下面是已命中的口令（没有输出说明还没破出来）");
+  },
+
+  /* ---------- 分阶段破解：先 GPU 掩码（含 ! @ # !@#）→ 再 rockyou，命中即停，全程终端流式 ---------- */
+  async stageCrack() {
+    const btn = this.$("wf-btn-stage");
+    const old = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "正在下发脚本…"; }
+    this.err("wf-gpu-err", "");
+    try {
+      const r = await api("/api/wifi/crack", {
+        method: "POST",
+        body: JSON.stringify({ hashfile: "/data/wifi/wifi.22000", runtime: 900 }),
+      });
+      if (!r || !r.cmd) { this.err("wf-gpu-err", "脚本下发失败"); return; }
+      if (this.$("wf-gpu-cmd")) this.$("wf-gpu-cmd").textContent = "bash /data/wifi/crack.sh";
+      this.toTerminal(r.cmd, "分阶段破解已开始：先 GPU 掩码（数字 6/8 位、手机号、拼音形态，各带 ! @ # !@# 后缀），掩码全不中再跑 rockyou + 规则；命中即停，每阶段最长 15 分钟，全程在终端流式输出");
+    } catch (e) {
+      this.err("wf-gpu-err", e.message || "脚本下发失败");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = old; }
+    }
+  },
+
+  /* ---------- 字典：从加速源拉取 + 解压（终端流式） ---------- */
+  async pullDict() {
+    const name = (this.$("wf-dict-name") ? this.$("wf-dict-name").value || "" : "").trim();
+    const base = (this.$("wf-dict-base") ? this.$("wf-dict-base").value || "" : "").trim();
+    this.err("wf-dict-err", "");
+    if (!name) { this.err("wf-dict-err", "先填字典文件名，如 rockyou.txt.gz"); return; }
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) { this.err("wf-dict-err", "文件名只能字母、数字、下划线、点、短横线"); return; }
+    if (!/^https?:\/\/[A-Za-z0-9_.:/%?=&+-]{4,200}$/.test(base)) { this.err("wf-dict-err", "字典源需为 http(s) 地址"); return; }
+    try {
+      const r = await api("/api/wifi/dict", {
+        method: "POST",
+        body: JSON.stringify({ name, base }),
+      });
+      if (!r || !r.cmd) { this.err("wf-dict-err", "生成拉取命令失败"); return; }
+      this.toTerminal(r.cmd, "正在从字典源拉取 " + name + " 并解压到 /data/wifi/wordlists/（进度见上，大文件会跑一会儿）");
+    } catch (e) {
+      this.err("wf-dict-err", e.message || "拉取失败");
+    }
+  },
+
+  /* ---------- AI 接管：只给无线名称 ---------- */
+  async aiStart() {
+    const g = (id) => { const el = this.$(id); return el ? (el.value || "").trim() : ""; };
+    const ssid = g("wf-ai-ssid"), bssid = g("wf-ai-bssid"), chan = g("wf-ai-chan");
+    const auth = this.$("wf-ai-auth");
+    this.err("wf-ai-err", "");
+    if (!ssid) { this.err("wf-ai-err", "先填无线名称（SSID），区分大小写"); return; }
+    if (bssid && !this._bssid(bssid)) { this.err("wf-ai-err", "BSSID 格式应为 AA:BB:CC:DD:EE:FF，或留空让 AI 自己扫"); return; }
+    if (chan && !/^\d{1,3}$/.test(chan)) { this.err("wf-ai-err", "信道应为数字，或留空让 AI 自己扫"); return; }
+    if (!auth || !auth.checked) { this.err("wf-ai-err", "先勾选授权确认：已有客户对该无线网络的书面授权"); return; }
+    const btn = this.$("wf-btn-ai");
+    const meta = this.$("wf-ai-meta");
+    if (btn) { btn.disabled = true; btn.textContent = "正在启动…"; }
+    if (meta) meta.textContent = "";
+    try {
+      const r = await api("/api/wifi/ai", {
+        method: "POST",
+        body: JSON.stringify({
+          ssid, bssid, chan,
+          iface: (this.$("wf-iface") ? (this.$("wf-iface").value || "").trim() : ""),
+          tier: this.tier, authorized: true,
+        }),
+      });
+      const tid = r.task_id;
+      if (!tid) { this.err("wf-ai-err", "启动失败：未返回任务编号"); return; }
+      toast("WiFi 专项任务已启动，AI 开始接管（" + ssid + "）", "ok", 4200);
+      closeOverlays();
+      state.scanTid = tid;
+      state.termTaskTid = tid;
+      openStream(tid, tcScanTerm, scanHooks());
+      TC.running = true;
+      setTcRunningUI(true);
+      const st = $("tc-state");
+      if (st) st.textContent = "WiFi 专项执行中…";
+      loadTasks();
+    } catch (e) {
+      this.err("wf-ai-err", e.message || "启动失败");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "启动 AI 无线审计"; }
+    }
+  },
+
+
+  toTerminal(cmd, hint) {
+    // 抓包/爆破都是长任务：回到主终端跑，才有实时输出、计时与中断按钮。
+    closeOverlays();
+    setTimeout(() => {
+      const inp = document.getElementById("tc-input");
+      if (inp) inp.value = "";
+      tcExecute(cmd);
+      if (hint) tcSys(hint);
+    }, 80);
+  },
+};
+
+function initWifiView() {
+  WifiUI.bind();
+  WifiUI.loadStatus(false);
+  WifiUI.loadGpu(false);
+}
+

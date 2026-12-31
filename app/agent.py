@@ -13,8 +13,8 @@ import time
 from openai import AsyncOpenAI
 
 from . import (
-    boundary, config, events, findings, graph, guard, hexbrain, ledger_tools, loopguard, msf, noise,
-    reporting, skill_kb, skills_lib, tools,
+    boundary, config, events, findings, graph, guard, hexbrain, ledger_tools, loopguard, model_chain,
+    msf, noise, reporting, skill_kb, skills_lib, tools,
 )
 from .runtime_settings import runtime
 
@@ -31,6 +31,9 @@ SYSTEM_PROMPT = """你是 soojoy-pt 授权渗透测试控制台的 AI 执行助�
 8. 一旦拿到可复用的访问通道（SSH/WinRM 账号或私钥、Webshell 地址与口令、反弹 shell 会话），立即调用 register_access 登记到「维护列表」库（d334 起自动入库激活，可直接用 host_exec 与内网横向，不要重复登记；反弹 shell 请带 shell_id=监听端口，reverse_shell listen 也会自动登记监听条目）；**内网主机必须带 via=<入口/跳板主机 host_id>**，否则控制台编排器到内网没有路由，host_exec 直连会失败（此时 host_exec 会尝试自动经入口主机，但仍建议补登记 via）；登记不替代报告，凭据仍须按第 6 条写入客户交付报告。
 9. 扫描命令在独立的 Kali 容器内执行，这里的 127.0.0.1/localhost 指 Kali 自身，不是控制台后端或宿主机；扫描控制台自身（默认目标 http://127.0.0.1:8090）时后端会自动适配到容器内网地址，你无需手动改写，直接按工具返回的真实端口与服务分析；若工具给出“自检适配/网络诊断”提示，按提示的容器内网地址重试，不要反复空扫 127.0.0.1:8090。
 10. 长耗时命令必须让输出实时可见，禁止用 `| tail`、`| head` 把爆破/扫描/枚举类命令包到管道末端（普通 tail/head 会缓冲到命令结束才输出，界面会长时间静止，用户会以为卡死；后端虽会自动流式化，但仍应从命令写法上避免）：自定义 Python 爆破/枚举脚本用 `python3 -u` 运行，或在循环里 `print(..., flush=True)`，并每尝试若干账号/密码或每 5~10 秒打印一次进度（已尝试数、速率、命中情况），不要只在最后打印结果；外部工具优先用自带进度参数（如 nmap `--stats-every 10s`、hydra/ffuf 自带进度），输出量确实很大时用 `tee /tmp/xxx.log` 实时落盘、事后再 `tail`/`grep` 日志，而不是在执行管道末端用 tail 缓冲。若收到“输出缓冲/心跳”提示，应改用 tee 加进度输出重跑，不要重复启动同一个长任务。
+
+11. **蜜罐优先原则（最高优先级）**：一旦出现疑似蜜罐/诱捕迹象——Cowrie/Kippo/Dionaea/T-Pot/HFish/Canary 等软件指纹、全端口全开放却返回同一 banner 或同一页面、登录永远“成功”或失败文案一字不差、响应/延迟异常恒定、出现“你的行为已被记录/已记录日志”类文案、可疑蜜罐 token 或暗链——立即停止后续探测与利用，把**真实原文证据**贴进 report_honeypot(evidence=..., reason=..., level=suspected|confirmed)；后端会固定证据并立即终止整个任务。绝不能在疑似蜜罐上继续爆破、提权、反弹 shell 或扩大范围。
+12. **工具自报身份**：所有主动发往目标的请求必须标识 `SOOJOY.AI PENTEST`——curl/httpx/nuclei 用 `-A "SOOJOY.AI PENTEST"` 或 `-H "User-Agent: SOOJOY.AI PENTEST"`，wget 用 `--user-agent="SOOJOY.AI PENTEST"`，sqlmap 用 `--user-agent="SOOJOY.AI PENTEST"`，nmap 用 `--script-args http.useragent="SOOJOY.AI PENTEST"`；自定义脚本里的 requests/httpx 显式设置 User-Agent。不要用默认 UA 或伪装成浏览器 UA（除非用户明确要求隐蔽测试）。
 
 当前时间：{now}。"""
 
@@ -248,7 +251,20 @@ async def _finalize_stopped(tid: str, target: str, total_tokens: int,
     task.stopped 是 SSE 终态事件（前端收到即关闭流），因此报告相关事件必须在它之前发出。
     """
     mgr = events.manager
+    # 停止原因可能来自蜜罐急停（tools.report_honeypot 改写 meta.stop_reason），沿用真实原因。
+    try:
+        task = mgr.get(tid) or {}
+        meta = task.get("meta") or {}
+        if meta.get("stop_reason"):
+            reason = str(meta["stop_reason"])
+        is_hp = bool(meta.get("honeypot"))
+    except Exception:  # noqa: BLE001
+        is_hp = False
     note = (
+        "任务因检测到蜜罐/诱捕环境被立即停止，未继续任何探测或利用。"
+        "本报告只基于停止前已完成的真实命令输出，证据原文已单独固定落盘；"
+        "未执行或未完成的环节如实标注为“未获取/未完成”，不得据此推断未发生的结果。"
+        if is_hp else
         "任务被用户手动停止。本报告基于停止前已完成的真实工具调用与命令输出整理，"
         "尚未执行或未完成的环节如实标注为“未获取/未完成”，不得据此推断未发生的结果。"
     )
@@ -316,6 +332,8 @@ async def run_agent(
             "prompt": prompt,
             "model": model,
             "provider": provider.get("id", ""),
+            # d359：任务启动即显示“用的哪个厂商 + 哪个模型”，避免只看到模型名分不清厂商。
+            "provider_label": provider.get("label") or provider.get("id") or "",
             "tier": tier,
             "turns": max_turns,
             "skills": loaded_skills,
@@ -329,15 +347,33 @@ async def run_agent(
         mgr.update_meta(tid, status="error", error="missing api key")
         return
 
-    # max_retries=0：重试统一由应用层 _stream_chat_once 外层负责（首字节前的
-    # 5xx/429/连接错误做有限退避，并向前端推送 agent.retry），避免 SDK 静默重试
-    # 把“卡住”放大到数分钟且前端无感知；生成中断后不自动重试以免重复执行工具。
-    client = AsyncOpenAI(
-        base_url=provider["base_url"],
-        api_key=provider["api_key"],
-        timeout=s.llm_timeout,
-        max_retries=0,
-    )
+    # d359 模型候选链：默认模型 → 同厂商同类候选 → 显式链（可跨厂商兜底）。
+    # 撞满并发/429 时按链换模型，整条链都忙才上抛；换的候选一律同类（文本/工具调用）。
+    cands = model_chain.candidates(provider)
+    if not cands:
+        cands = [{
+            "provider": provider.get("id", ""), "base_url": provider["base_url"],
+            "api_key": provider["api_key"], "model": model,
+        }]
+    model = cands[0]["model"]
+
+    # 每个候选（=厂商+密钥）复用同一个 AsyncOpenAI 客户端；max_retries=0，
+    # 重试与换模型统一由下面的候选链循环负责（SDK 静默重试会让前端长时间无反馈）。
+    _clients: dict[tuple[str, str], AsyncOpenAI] = {}
+
+    def _client_for(cand: dict) -> AsyncOpenAI:
+        ck = (cand["base_url"], cand["api_key"])
+        cli = _clients.get(ck)
+        if cli is None:
+            cli = AsyncOpenAI(
+                base_url=cand["base_url"], api_key=cand["api_key"],
+                timeout=s.llm_timeout, max_retries=0,
+            )
+            _clients[ck] = cli
+        return cli
+
+    current = cands[0]
+    client = _client_for(current)
 
     if skill_ids or preset:
         default_task = "按已加载的技能/专项指令对目标进行授权测试，优先验证高影响漏洞，给出可复现证据与中文结论。"
@@ -409,14 +445,20 @@ async def run_agent(
 
             # 流式请求；首字节前遇到 5xx/429/连接抖动做有限退避重试，
             # 避免服务商一次瞬时 500 就让跑了很多轮、消耗大量 token 的任务整体失败。
+            # 429 分两种：单模型满并发（换同类模型立刻可用）与账号级 RPM/额度超限
+            # （换模型无用，只能等或换厂商）——前者立即切换，后者先等再切。
             msg_dict = None
             usage = None
             stream_attempts = int(getattr(s, "llm_stream_retries", 3) or 3)
-            for attempt in range(1, stream_attempts + 1):
+            max_switch = int(model_chain.chain_cfg().get("max_switch", 3) or 3)
+            switched = 0
+            attempt = 0
+            while True:
+                attempt += 1
                 try:
                     status, msg_dict, usage, _delta_chars = await _stream_chat_once(
                         client,
-                        model=model,
+                        model=current["model"],
                         messages=messages,
                         tools_schema=tools.available_schemas(),
                         idle_timeout=float(getattr(s, "llm_stream_idle_timeout", 90) or 90),
@@ -430,11 +472,38 @@ async def run_agent(
                         )
                         return
                     started = bool(getattr(e, "stream_started", False))
-                    if started or not _is_retryable_llm_error(e) or attempt >= stream_attempts:
+                    if started or not _is_retryable_llm_error(e):
+                        raise
+                    # 429/满并发：换链上的下一个同类候选（可能换厂商兜底），换完立即重试。
+                    if model_chain.is_rate_limited(e) and switched < max_switch:
+                        nxt = model_chain.next_candidate(current, provider)
+                        if nxt:
+                            prev, current = current, nxt[0]
+                            switched += 1
+                            client = _client_for(current)
+                            wait_s = 0.0 if model_chain.is_capacity(e) else model_chain.suggest_wait(e)
+                            mgr.emit(tid, "agent.model_switch", {
+                                "turn": turn,
+                                "from": f"{prev['provider']}/{prev['model']}",
+                                "to": f"{current['provider']}/{current['model']}",
+                                "from_provider": prev["provider"],
+                                "to_provider": current["provider"],
+                                "switch": switched, "max": max_switch,
+                                "wait": wait_s,
+                                "message": f"{type(e).__name__}: {str(e)[:160]}",
+                            })
+                            if wait_s > 0:
+                                await asyncio.sleep(min(wait_s, 15))
+                            attempt = 0
+                            continue
+                    if attempt >= stream_attempts:
                         raise
                     wait_s = min(2 ** attempt, 10)
+                    if model_chain.is_rate_limited(e):
+                        wait_s = max(wait_s, model_chain.suggest_wait(e))
                     mgr.emit(tid, "agent.retry", {
                         "attempt": attempt, "max": stream_attempts, "wait": wait_s,
+                        "model": f"{current['provider']}/{current['model']}",
                         "message": f"{type(e).__name__}: {str(e)[:160]}",
                     })
                     await asyncio.sleep(wait_s)

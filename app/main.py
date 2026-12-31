@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import access_hosts, agent, auth_store, config, events, feedback, findings, followup, graph, guard, hosts_api, install_report, msf, notify, proxy_manager, qa, scan, skill_kb, skills_lib, terminal, updater, vpn_manager
+from . import access_hosts, agent, auth_store, config, events, feedback, findings, followup, graph, guard, hosts_api, install_report, msf, notify, proxy_manager, qa, scan, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -31,6 +31,7 @@ app.include_router(terminal.router)
 app.include_router(hosts_api.router)
 app.include_router(proxy_manager.router)
 app.include_router(vpn_manager.router)
+app.include_router(wifi.router)
 
 
 @app.on_event("startup")
@@ -1489,7 +1490,8 @@ async def list_reports():
 
 
 @app.get("/api/reports/{tid}/download")
-async def download_report(tid: str, fmt: str = "md", inline: bool = False):
+async def download_report(tid: str, fmt: str = "html", inline: bool = False):
+    # d359：报告默认给 HTML（终端与下载链接都是 HTML 优先，MD 只作源文件备份）
     path = _safe_report_path(tid, fmt)
     if not path:
         return JSONResponse({"ok": False, "error": "报告不存在"}, status_code=404)

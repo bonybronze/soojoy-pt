@@ -6,7 +6,7 @@
   <title>SOOJOY.AI · 渗透测试控制台</title>
   <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=20261230d348">
   <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png?v=20261230d348">
-  <link rel="stylesheet" href="/static/styles.css?v=20261231d358">
+  <link rel="stylesheet" href="/static/styles.css?v=20270101d359b1">
 </head>
 <body class="in-terminal pane-open">
   <div class="bg-layer" aria-hidden="true"></div>
@@ -29,10 +29,11 @@
         <button class="nav-item" data-view="tasks" title="任务中心"><span class="ni-ico">≣</span><span class="ni-txt">任务</span></button>
         <button class="nav-item" data-view="tools" title="Kali 工具库"><span class="ni-ico">⬡</span><span class="ni-txt">工具</span></button>
         <button class="nav-item" data-view="proxy" title="网络代理：全局出口 / 手动代理 / 免费代理源 / 出口 IP 校验 / 故障切换"><span class="ni-ico">🌐</span><span class="ni-txt">代理</span><em class="nav-dot" id="nav-dot-proxy" hidden></em></button>
+        <button class="nav-item" data-view="wifi" title="WiFi 审计：无线网卡检测 / 附近 AP 扫描 / 握手包捕获与 WPA 字典爆破（抓包与爆破命令送进终端实时执行，可随时中断）"><span class="ni-ico">📶</span><span class="ni-txt">WiFi</span></button>
         <button class="nav-item" data-view="md5" title="MD5 反查（在线公开字典 / Gromweb / 远端缓存，结果打印在终端）"><span class="ni-ico">#</span><span class="ni-txt">MD5</span></button>
         <button class="nav-item" data-view="reports" title="报告中心"><span class="ni-ico">▤</span><span class="ni-txt">报告</span></button>
         <button class="nav-item" data-view="followup" title="针对历史报告二次渗透：自动一键续打 / 手动编辑后发送"><span class="ni-ico">↻</span><span class="ni-txt">续测</span><em class="nav-tag">NEW</em></button>
-        <button class="nav-item" data-view="ask" title="AI 技能问答（只读检索技能库，不执行命令、不扫描目标）"><span class="ni-ico ni-ai">AI</span><span class="ni-txt">问答</span></button>
+        <button class="nav-item" data-view="ask" title="AI 助手：问技能与打法、讲解漏洞，也可以自定义测试流程直接执行"><span class="ni-ico ni-ai">AI</span><span class="ni-txt">AI</span></button>
         <button class="nav-item" data-view="donate" title="打赏支持（微信 / 支付宝扫码，终端内显示二维码）"><span class="ni-ico">¥</span><span class="ni-txt">打赏</span></button>
         <button class="nav-item" data-view="settings" title="设置（通知 / 更新 / 反馈都在里面）"><span class="ni-ico">⚙</span><span class="ni-txt">设置</span><em class="nav-dot nav-dot-upd" id="nav-dot-update" hidden></em></button>
       </div>
@@ -535,14 +536,13 @@
                 <h3>四、报告、通知与登录</h3>
                 <ul>
                   <li>任务结束会自动生成 HTML 客户报告（含 PoC、明文凭据与 shell 记录）；在报告中心可下载 Markdown / HTML，或发送邮件。</li>
-                  <li>邮件与中继电话在「设置 → 邮件通知 / 电话通知」配置；客户报告邮件与正文会在网站后台留存。</li>
+                  <li>邮件与中继电话在「设置 → 邮件通知 / 电话通知」配置。</li>
                   <li>登录密码与锁屏密码相同；闲置默认 30 分钟自动锁屏，可在设置调整。忘记密码时删除数据卷 <code>auth.json</code> 与 <code>sessions.json</code> 后重设。</li>
                   <li>任务长时间停在“运行中”可在任务中心点停止；服务重启后遗留的运行中任务会被自动回收为已停止。</li>
                 </ul>
 
                 <h3>五、常见问题</h3>
                 <ul>
-                  <li><b>网站安装统计显示 0</b>：d337 起切换模式或完成向导会立即上报心跳；客户端升级到 d338 及以上后重新切换一次无障碍模式即可。飞牛等部署若仍为旧版本，需先在「设置 → 系统更新」升级。</li>
                   <li><b>启动提示目标未授权 / 403</b>：先把目标加入白名单（无障碍输入会自动加，专业模式在「设置 → 白名单」）；新出现的内网网段也要单独加白。</li>
                   <li><b>AI 提示未配置 Key</b>：到「设置 → AI 提供商与密钥」填写兼容 OpenAI 接口的密钥（默认 DeepSeek），保存后立即生效。</li>
                   <li><b>内网横向看不到主机</b>：确认上一轮的 shell / SSH 已在「维护列表」中确认入库；反弹会话需保持监听与回连。</li>
@@ -558,8 +558,8 @@
           <div class="ask-wrap">
             <div class="ask-top card">
               <div class="ask-title">
-                <span class="tag">[AI-KB]</span>
-                <b>安全技能问答</b>
+                <span class="tag">[AI]</span>
+                <b>AI 助手</b>
                 <span class="dim small" id="ask-stats">技能库加载中…</span>
               </div>
               <div class="ask-actions">
@@ -570,10 +570,43 @@
             </div>
 
             <div class="ask-notice">
-              只读问答：助手只能检索 / 阅读本地技能库并讲解，<b>不会执行命令、不会扫描或连接任何目标</b>；真实测试请到「渗透」页对已授权目标操作。技能文档是参考资料，其中命令不会被自动执行。
+              技能模式只读问答：只检索 / 阅读本地技能库并讲解，<b>不会执行命令、不会扫描或连接任何目标</b>；
+              要真正动手，用下面的<b class="green">自定义测试流程</b>（等同「渗透」页建任务，按你写的步骤执行，命令与证据全程可见）。
             </div>
 
             <div class="ask-msgs" id="ask-msgs" aria-live="polite"></div>
+
+            <div class="ask-flow card" id="ask-flow">
+              <div class="card-h"><span class="tag">[FLOW]</span> 自定义测试流程
+                <button class="mini" id="ask-flow-toggle" type="button">展开</button>
+              </div>
+              <div class="ask-flow-body" id="ask-flow-body" hidden>
+                <label class="field">
+                  <span class="field-l">授权目标（填了自动加白并展开子域 / 旁站）</span>
+                  <input id="ask-flow-target" class="inp" placeholder="example.com 或 http://1.2.3.4:8080">
+                </label>
+                <label class="field">
+                  <span class="field-l">测试流程（按步骤写；也可点下面模板一键填充再改）</span>
+                  <textarea id="ask-flow-text" class="inp" rows="5" placeholder="1) 存活探测与端口服务识别（nmap -sV）&#10;2) Web 指纹与目录扫描&#10;3) 对登录点做弱口令验证（小字典、低速率）&#10;4) 发现可利用点后验证并固定请求包/PoC，最后出报告"></textarea>
+                </label>
+                <div class="ask-flow-tpl" id="ask-flow-tpl">
+                  <button type="button" class="tc-chip" data-tpl="recon">侦察优先</button>
+                  <button type="button" class="tc-chip" data-tpl="web">Web 漏洞优先</button>
+                  <button type="button" class="tc-chip" data-tpl="brute">弱口令专项</button>
+                  <button type="button" class="tc-chip" data-tpl="full">全流程（默认）</button>
+                  <button type="button" class="tc-chip" data-tpl="retest">只复测历史漏洞</button>
+                </div>
+                <div class="ask-flow-opts">
+                  <div class="seg" id="ask-flow-tier">
+                    <button type="button" data-t="quick">轻量<span>80 轮</span></button>
+                    <button type="button" data-t="standard" class="active">标准<span>200 轮</span></button>
+                    <button type="button" data-t="deep">深度<span>500 轮</span></button>
+                  </div>
+                  <button class="btn primary" id="ask-flow-run" type="button">▶ 按这个流程执行</button>
+                </div>
+                <p class="dim small" style="margin:0">执行后等同「渗透」页建任务：AI 严格按你写的步骤推进，命令、输出与证据在任务里实时可见，结束自动出 HTML 客户报告。</p>
+              </div>
+            </div>
 
             <div class="ask-quick" id="ask-quick">
               <button type="button" class="tc-chip" data-q="SQL 注入有哪些常见打法和绕过思路？">SQL 注入打法</button>
@@ -581,10 +614,17 @@
               <button type="button" class="tc-chip" data-q="XSS 有哪几种类型，分别怎么验证？">XSS 类型与验证</button>
               <button type="button" class="tc-chip" data-q="应急响应时如何排查 Web 后门（webshell）？">webshell 排查</button>
               <button type="button" class="tc-chip" data-q="命令注入和代码注入有什么区别？">命令/代码注入</button>
+              <button type="button" class="tc-chip" data-q="拿到 shell 之后应该做哪些信息收集来横向？">拿 shell 后收集</button>
+              <button type="button" class="tc-chip" data-q="内网横向常见的凭据复用思路有哪些？">内网横向思路</button>
+              <button type="button" class="tc-chip" data-q="SSRF 怎么验证、怎么利用、怎么修复？">SSRF 验证利用</button>
+              <button type="button" class="tc-chip" data-q="文件上传漏洞怎么绕过检测并验证？">文件上传绕过</button>
+              <button type="button" class="tc-chip" data-q="反序列化漏洞如何判断入口与利用链？">反序列化利用</button>
+              <button type="button" class="tc-chip" data-q="弱口令爆破如何控制速率、避免把业务打挂？">爆破速率控制</button>
+              <button type="button" class="tc-chip" data-q="这份渗透报告怎么写才可交付（结构、证据、修复建议）？">报告怎么写</button>
             </div>
 
             <div class="ask-input-bar">
-              <textarea id="ask-input" class="inp" rows="2" placeholder="问技能、问打法、问 PHP 审计 / 取证…（Enter 发送，Shift+Enter 换行）"></textarea>
+              <textarea id="ask-input" class="inp" rows="2" placeholder="问技能、问打法、问 PHP 审计 / 取证 / 报告写法…（Enter 发送，Shift+Enter 换行）"></textarea>
               <button type="button" class="btn primary" id="ask-send">发送 ↵</button>
             </div>
 
@@ -887,6 +927,214 @@
               <div class="hint" id="px-pc-hint"></div>
               <div class="px-warn">⚠️ 免费公开代理存活率低、延迟高，且可能篡改或窃取明文流量，<b>切勿在免费代理上输入登录密码、API Key 或发送客户敏感数据</b>。HTTP/SOCKS 代理只能转发 TCP；若要隐藏 ICMP/SYN 原始扫描与全部流量，需要 VPN / 透明网关（如 WireGuard），可作为后续增强。</div>
             </div>
+          </div>
+        </section>
+
+        <!-- ===== WiFi 审计（无线自检 / AP 扫描 / 握手包与爆破命令） ===== -->
+        <section class="view" id="view-wifi">
+          <div class="settings-grid">
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[LINK]</span> 无线环境自检 · 网卡 / Monitor / 工具链</div>
+              <div class="px-status-row">
+                <span class="badge" id="wf-health">检测中…</span>
+                <span class="dim small" id="wf-note"></span>
+                <span class="px-spacer"></span>
+                <button class="btn" id="wf-btn-check" type="button">重新检测</button>
+              </div>
+              <div class="px-ip-grid">
+                <div class="px-ip-box">
+                  <span class="px-ip-l">无线接口</span>
+                  <b id="wf-ifaces" class="mono">—</b>
+                  <span class="dim small" id="wf-ifaces-meta"></span>
+                </div>
+                <div class="px-arrow">⇄</div>
+                <div class="px-ip-box">
+                  <span class="px-ip-l">抓包 / 爆破工具</span>
+                  <b id="wf-tools" class="mono">—</b>
+                  <span class="dim small" id="wf-tools-meta"></span>
+                </div>
+              </div>
+              <p class="hint">检测在 Kali 侧执行（<code>iw dev</code> / <code>iw list</code> / <code>command -v</code>）。容器与 NAS 默认没有无线硬件：把宿主机 USB 无线网卡（支持 monitor 模式，如 RTL8812AU / MT7612U）直通给 Kali 容器后再点「重新检测」；工具缺失到「工具 → 无线与抓包」装 <code>aircrack-ng</code>（含 airodump-ng / airmon-ng）、<code>iw</code>、<code>hcxdumptool</code>。无网卡时扫描会直接报原因，不会编数据。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[SCAN]</span> 附近 AP 扫描</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">接口（留空自动）</span>
+                  <input id="wf-iface" class="inp mono" autocomplete="off" placeholder="如 wlan0 / wlan0mon">
+                </label>
+              </div>
+              <div class="actions">
+                <button class="btn primary" id="wf-btn-scan" type="button">扫描附近 AP</button>
+                <span class="dim small" id="wf-scan-meta"></span>
+              </div>
+              <div class="form-error" id="wf-scan-err"></div>
+              <div style="max-height:360px;overflow:auto;margin-top:10px">
+                <table class="table" id="wf-ap-table">
+                  <thead><tr><th>SSID</th><th>BSSID</th><th>信道</th><th>信号</th><th>加密</th><th>操作</th></tr></thead>
+                  <tbody id="wf-ap-body"><tr><td colspan="6" class="dim">尚未扫描</td></tr></tbody>
+                </table>
+              </div>
+              <p class="hint">优先 <code>nmcli</code>，无 NetworkManager 时回退 <code>iw dev &lt;iface&gt; scan</code>。点某一行「抓包」会把 BSSID 与信道填进下面的捕获表单。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[CAPTURE]</span> 握手包捕获（airodump-ng / hcxdumptool）</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">目标 BSSID</span>
+                  <input id="wf-cap-bssid" class="inp mono" autocomplete="off" placeholder="AA:BB:CC:DD:EE:FF">
+                </label>
+                <label class="field"><span class="field-l">信道</span>
+                  <input id="wf-cap-chan" class="inp mono" inputmode="numeric" placeholder="如 6">
+                </label>
+                <label class="field"><span class="field-l">接口（monitor）</span>
+                  <input id="wf-cap-iface" class="inp mono" autocomplete="off" placeholder="如 wlan0mon">
+                </label>
+                <label class="field"><span class="field-l">输出名</span>
+                  <input id="wf-cap-name" class="inp mono" autocomplete="off" placeholder="如 client-ap">
+                </label>
+                <label class="field"><span class="field-l">客户端 MAC（可选，精准踢线）</span>
+                  <input id="wf-cap-client" class="inp mono" autocomplete="off" placeholder="留空＝对该 AP 广播踢线">
+                </label>
+                <label class="field"><span class="field-l">每轮踢线包数</span>
+                  <input id="wf-cap-deauth" class="inp mono" inputmode="numeric" placeholder="默认 5">
+                </label>
+                <label class="field"><span class="field-l">自动轮次（抓不到就重来）</span>
+                  <input id="wf-cap-rounds" class="inp mono" inputmode="numeric" placeholder="默认 3">
+                </label>
+              </div>
+              <div class="form-error" id="wf-cap-err"></div>
+              <div class="actions">
+                <button class="btn" id="wf-btn-cap" type="button">生成命令</button>
+                <button class="btn primary" id="wf-btn-cap-run" type="button">在终端执行</button>
+                <button class="btn" id="wf-btn-deauth" type="button">自动抓握手（抓包＋踢线）</button>
+                <button class="btn" id="wf-btn-deauth-once" type="button">只踢一次</button>
+              </div>
+              <pre class="mono wf-cmd" id="wf-cap-cmd">点「生成命令」预览</pre>
+              <p class="hint">「自动抓握手」会跑一个循环：每轮先 <code>airodump-ng</code> 抓 15–20 秒，同时 <code>aireplay-ng -0</code> 踢线逼客户端重连，轮末检查 cap 里有没有握手，抓到就停（默认最多 3 轮）。<b>踢线会让客户当下联网断几秒</b>，只在授权窗口内用；填了客户端 MAC 就只踢那一台，留空是对整个 AP 广播，影响面更大。先在终端 <code>airmon-ng check kill; airmon-ng start &lt;iface&gt;</code> 进 monitor 模式。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[GPU]</span> 不用字典：hashcat 掩码爆破（-m 22000）</div>
+              <div class="px-status-row">
+                <span class="badge" id="wf-gpu-badge">探测中…</span>
+                <span class="dim small" id="wf-gpu-note"></span>
+                <span class="px-spacer"></span>
+                <button class="btn" id="wf-btn-gpu" type="button">重新探测算力</button>
+              </div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">握手包路径</span>
+                  <input id="wf-gpu-cap" class="inp mono" autocomplete="off" placeholder="/data/wifi/xxx-01.cap">
+                </label>
+                <label class="field"><span class="field-l">攻击模式</span>
+                  <select id="wf-gpu-mode" class="inp">
+                    <option value="d6">纯数字 6 位（?d×6）</option>
+                    <option value="d8">纯数字 8 位（?d×8）</option>
+                    <option value="phone">11 位手机号（1?d×10）</option>
+                    <option value="d10">纯数字 10 位</option>
+                    <option value="mix">SSID 相关混合（SSID＋4 位数字）</option>
+                    <option value="custom">自定义掩码</option>
+                  </select>
+                </label>
+                <label class="field"><span class="field-l">自定义掩码 / 字表（仅 custom、mix 用）</span>
+                  <input id="wf-gpu-mask" class="inp mono" autocomplete="off" placeholder="如 ?u?l?l?l?d?d?d?d 或 MyWifi?d?d?d?d">
+                </label>
+                <label class="field"><span class="field-l">特殊字符后缀</span>
+                  <select id="wf-gpu-suffix" class="inp">
+                    <option value="">不加（?d×8）</option>
+                    <option value="!">加 !（?d×8!）</option>
+                    <option value="@">加 @（?d×8@）</option>
+                    <option value="#">加 #（?d×8#）</option>
+                    <option value="!@#">加 !@#（?d×8!@#）</option>
+                  </select>
+                </label>
+              </div>
+              <div class="form-error" id="wf-gpu-err"></div>
+              <div class="actions">
+                <button class="btn" id="wf-btn-gpu-prep" type="button">先转 22000 格式</button>
+                <button class="btn primary" id="wf-btn-stage" type="button">分阶段破解（先 GPU 掩码 → 再 rockyou，命中即停）</button>
+                <button class="btn" id="wf-btn-gpu-gen" type="button">单步掩码</button>
+                <button class="btn" id="wf-btn-gpu-run" type="button">跑这个掩码</button>
+                <button class="btn" id="wf-btn-gpu-show" type="button">看命中结果</button>
+              </div>
+              <pre class="mono wf-cmd" id="wf-gpu-cmd">先「转 22000 格式」，再「生成命令」</pre>
+              <p class="hint">掩码爆破不依赖字典，靠 GPU 每秒千万级的算力把整个空间跑完（8 位纯数字、11 位手机号都属于可跑范围；字母混合的长口令基本跑不完）。<b>分阶段破解的顺序是先 GPU 掩码（含 <code>!</code>、<code>@</code>、<code>#</code>、<code>!@#</code> 四种后缀），掩码全不中才跑 rockyou 字典</b>。命中后 <code>hashcat --show</code> 取明文。没 GPU 时 hashcat 会回退 CPU（PoCL 软 OpenCL），率只有每秒几万级，长掩码会很慢。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[DICT]</span> 字典：从加速源拉取并自动解压</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">字典源（目录，末尾自动补 /）</span>
+                  <input id="wf-dict-base" class="inp mono" autocomplete="off" value="https://www.soojoy.net/pentest/dict/">
+                </label>
+                <label class="field"><span class="field-l">字典文件名</span>
+                  <input id="wf-dict-name" class="inp mono" autocomplete="off" list="wf-dict-list" value="rockyou.txt.gz" placeholder="rockyou.txt.gz">
+                  <datalist id="wf-dict-list">
+                    <option value="rockyou.txt.gz"></option>
+                  </datalist>
+                </label>
+              </div>
+              <div class="form-error" id="wf-dict-err"></div>
+              <div class="actions">
+                <button class="btn primary" id="wf-btn-dict" type="button">拉取并解压</button>
+                <button class="btn" id="wf-btn-dict-list" type="button">看已有哪些字典</button>
+              </div>
+              <p class="hint">下载在终端里流式跑（curl 进度可见），落地到 <code>/data/wifi/wordlists/</code>：<code>.gz</code> 自动 <code>gunzip</code>、<code>.zip</code> 用 <code>unzip</code>、<code>.7z</code> 用 <code>7z</code>。分阶段破解只认 <code>rockyou.txt</code> 一份，且放在掩码阶段之后跑；字典源填你的加速源地址即可。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[AI]</span> AI 接管：只给无线名称，剩下交给 AI</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">无线名称 SSID（必填）</span>
+                  <input id="wf-ai-ssid" class="inp mono" autocomplete="off" placeholder="客户告知的 WiFi 名称，区分大小写">
+                </label>
+                <label class="field"><span class="field-l">BSSID（可选）</span>
+                  <input id="wf-ai-bssid" class="inp mono" autocomplete="off" placeholder="留空由 AI 自己扫">
+                </label>
+                <label class="field"><span class="field-l">信道（可选）</span>
+                  <input id="wf-ai-chan" class="inp mono" inputmode="numeric" placeholder="留空由 AI 自己扫">
+                </label>
+              </div>
+              <div class="seg px-mode-seg" id="wf-ai-tier" style="grid-template-columns:repeat(3,1fr);max-width:420px;margin-top:12px">
+                <button type="button" data-t="quick">轻量<span>80 轮</span></button>
+                <button type="button" data-t="standard" class="active">标准<span>200 轮</span></button>
+                <button type="button" data-t="deep">深度<span>500 轮</span></button>
+              </div>
+              <label class="wf-check" for="wf-ai-auth"><input type="checkbox" id="wf-ai-auth"> 我确认已获得客户对<b>该无线网络</b>的书面授权（其余无线网络不碰）</label>
+              <div class="form-error" id="wf-ai-err"></div>
+              <div class="actions">
+                <button class="btn primary" id="wf-btn-ai" type="button">启动 AI 无线审计</button>
+                <span class="dim small" id="wf-ai-meta"></span>
+              </div>
+              <p class="hint">AI 自己走完整条链：<b>确认网卡 → 扫到目标 AP（BSSID/信道/加密）→ 进 monitor → 抓包 + 自动踢线取握手 → 转 22000 → hashcat 掩码逐级爆破 → 出明文口令与总结</b>。过程在终端实时滚动，随时可中断；没网卡 / WPA3 / 隐藏 SSID 它会直接说明原因，不编数据。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[CRACK]</span> WPA 握手离线校验（aircrack-ng + 字典）</div>
+              <div class="px-form-grid">
+                <label class="field"><span class="field-l">握手包路径</span>
+                  <input id="wf-crack-cap" class="inp mono" autocomplete="off" placeholder="/data/wifi/client-ap-01.cap">
+                </label>
+                <label class="field"><span class="field-l">字典</span>
+                  <input id="wf-crack-dict" class="inp mono" autocomplete="off" placeholder="/usr/share/wordlists/rockyou.txt">
+                </label>
+              </div>
+              <div class="form-error" id="wf-crack-err"></div>
+              <div class="actions">
+                <button class="btn" id="wf-btn-crack" type="button">生成命令</button>
+                <button class="btn primary" id="wf-btn-crack-run" type="button">在终端执行</button>
+                <button class="btn" id="wf-btn-crack-prep" type="button">准备字典与目录</button>
+              </div>
+              <pre class="mono wf-cmd" id="wf-crack-cmd">点「生成命令」预览</pre>
+              <p class="hint">只对<b>已授权</b>的无线网络做校验：拿到握手包后用字典离线比对，全程不接触客户内网。Kali 自带 <code>/usr/share/wordlists/rockyou.txt.gz</code>，未解压时先 <code>gunzip -k</code>。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-h"><span class="tag">[RULE]</span> 使用边界</div>
+              <p class="dim small">本页只做<b>网卡自检、被动扫描、握手包捕获与离线字典校验</b>，用于客户授权的无线安全评估。不做钓鱼热点 / Evil Twin / 强制断连等会影响他人正常使用的攻击动作；无线侧操作同样受白名单与授权约束，越权目标一律不接。</p>
+            </div>
+
           </div>
         </section>
 
@@ -1547,6 +1795,6 @@ localhost
 
   <script src="/static/site-logo.js?v=20261230d348"></script>
   <script src="/static/clock-font.js?v=20261230d348"></script>
-  <script src="/static/app.js?v=20261231d358b"></script>
+  <script src="/static/app.js?v=20270101d359b1"></script>
 </body>
 </html>

@@ -19,7 +19,7 @@ import re
 import shlex
 from urllib.parse import urlparse
 
-from . import agent, events, guard, tools
+from . import agent, config, events, guard, tools
 from .kali import kali
 from .runtime_settings import REPORTS_DIR, runtime
 
@@ -282,9 +282,12 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         return
 
     mgr.update_meta(tid, status="running", target=host, mode="scan")
+    _p = runtime.active_provider()
     mgr.emit(tid, "task.started", {
         "mode": "scan", "target": host, "url": raw_url, "depth": depth,
-        "provider": runtime.active_provider().get("id", ""),
+        "provider": _p.get("id", ""),
+        "provider_label": _p.get("label") or _p.get("id") or "",
+        "model": _p.get("model") or config.settings.llm_model,
     })
 
     findings: list[str] = []
