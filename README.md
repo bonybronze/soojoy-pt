@@ -1,6 +1,20 @@
-# SOOJOY.AI 渗透测试控制台
+# SOOJOY.AI · AI 自动化渗透测试平台｜AI Agent 渗透测试 · 容器化 Kali · 九章客户报告 · 内网横向 · 反弹 Shell · 无障碍模式｜Windows / 飞牛 fnOS 一键部署 · 开源自托管
 
-终端式 Web 控制台：AI Agent 自动编排 + 容器化 Kali 执行环境 + 技能库 + 反弹 Shell + 九章客户报告。
+SOOJOY.AI 是一套开源自托管的 **AI 渗透测试平台**（AI pentest platform）：把已授权目标交给 AI Agent，它会自动完成信息收集、漏洞扫描、nmap / sqlmap / ffuf / nuclei / hydra 等工具编排、漏洞验证与九章客户报告撰写。提供终端式 Web 控制台与无障碍对话模式（支持语音输入），覆盖内网横向渗透、反弹 Shell 会话管理、攻防技能库扩展、白名单授权护栏、邮件与电话报告通知、在线 OTA 热更；Windows 一行命令安装（轻量版免 Docker，全量版 WSL2 + Docker），也可在飞牛 fnOS 上用 Docker Compose 部署。
+
+<details>
+<summary>多语言标题 / Multilingual titles</summary>
+
+| 语言 | 标题 |
+| --- | --- |
+| 简中 | SOOJOY.AI · AI 自动化渗透测试平台｜AI Agent 编排 · 容器化 Kali · 九章客户报告 · 内网横向 · Windows/fnOS 一键部署 |
+| 繁中 | SOOJOY.AI · AI 自動化滲透測試平台｜AI Agent 編排 · 容器化 Kali · 九章客戶報告 · 內網橫向 · Windows/fnOS 一鍵部署 |
+| 英 | SOOJOY.AI · AI-Orchestrated Penetration Testing Platform — Containerized Kali, Automated 9-Chapter Reports, Lateral Movement, One-Click Windows/NAS Deploy |
+| 日 | SOOJOY.AI · AI 自律型ペネトレーションテスト基盤｜コンテナ型 Kali・9章レポート自動生成・横展開・Windows/NAS ワンクリック導入 |
+| 韓 | SOOJOY.AI · AI 자동 침투 테스트 플랫폼｜컨테이너 Kali · 9장 보고서 자동 생성 · 내부 횡적 이동 · Windows/NAS 원클릭 배포 |
+| 西 | SOOJOY.AI · Plataforma de pentest orquestada por IA｜Kali en contenedor · Informes de 9 capítulos · Movimiento lateral · Despliegue en un clic Windows/NAS |
+
+</details>
 
 - 当前版本：`20261229d344`
 - 形态：两个 Docker 容器（`soojoy-pt-orch` 编排器 / `soojoy-pt-kali` 执行机）+ 数据目录（默认 `./data`，也可用命名卷）
