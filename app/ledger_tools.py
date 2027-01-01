@@ -1,14 +1,3 @@
-"""漏洞台账 / 资产图 / 探索图的 AI 工具（d358）。
-
-把 findings.py 与 graph.py 暴露成 8 个工具，让 AI 在测试过程中就落账，
-而不是最后靠一段自然语言总结：
-
-- record_finding / list_findings / verify_finding / retest_finding
-- record_asset / record_fact / graph_overview / coverage
-
-安全口径：这些工具只写本地台账，不打目标；record_finding 的证据字段一律原样保存
-（客户交付要求明文证据），不脱敏。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -154,9 +143,8 @@ TOOL_SCHEMAS = [
     },
 ]
 
-
 def strategy_block() -> str:
-    """注入 system 提示的台账纪律。"""
+
     return """## 台账与双图（强制）
 每次确认到东西，当场落账，不要等最后凭记忆总结：
 1. 发现资产（子域、开放端口、服务、接口路径）→ `record_asset`；
@@ -166,10 +154,8 @@ def strategy_block() -> str:
 4. 复测/二次渗透时先重新验证，再用 `retest_finding` 记 still_reproducible / fixed / cannot_confirm，禁止凭印象给结论。
 资产图是「测了什么」的唯一事实来源：报告的覆盖面、下一轮优先级都据此判断，不要漏记。"""
 
-
 async def _a(fn, *args, **kw):
     return await asyncio.to_thread(fn, *args, **kw)
-
 
 def _target_of(tid: str) -> str:
     try:
@@ -178,7 +164,6 @@ def _target_of(tid: str) -> str:
         return str(meta.get("target") or "")
     except Exception:
         return ""
-
 
 async def tool_record_finding(tid: str, args: dict) -> str:
     title = str(args.get("title") or "").strip()
@@ -206,7 +191,7 @@ async def tool_record_finding(tid: str, args: dict) -> str:
             request=str(args.get("request") or ""), response=str(args.get("response") or ""),
             evidence=ev, poe=poe, note=str(args.get("note") or ""), asset_id=asset_id,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return f"[台账写入失败] {type(e).__name__}: {e}"
     if asset_id:
         try:
@@ -222,7 +207,6 @@ async def tool_record_finding(tid: str, args: dict) -> str:
     return (f"[已登记] {item['id']} {item['title']}（{findings.SEV_CN.get(item['severity'], item['severity'])}，"
             f"P{item['poe']}，状态={findings.STATUS_CN.get(item['status'])}）{warn}")
 
-
 async def tool_list_findings(tid: str, args: dict) -> str:
     items = await _a(findings.list_all, None if args.get("all_tasks") else tid)
     if not items:
@@ -236,7 +220,6 @@ async def tool_list_findings(tid: str, args: dict) -> str:
             f"{findings.RETEST_CN.get(it.get('retest'), it.get('retest'))} |"
         )
     return "\n".join(rows)
-
 
 async def tool_verify_finding(tid: str, args: dict) -> str:
     fid = str(args.get("id") or "").strip()
@@ -254,7 +237,6 @@ async def tool_verify_finding(tid: str, args: dict) -> str:
     return (f"[已更新] {fid} 状态={findings.STATUS_CN.get(item['status'], item['status'])}，"
             f"P{item['poe']}")
 
-
 async def tool_retest_finding(tid: str, args: dict) -> str:
     fid = str(args.get("id") or "").strip()
     if not fid:
@@ -269,18 +251,16 @@ async def tool_retest_finding(tid: str, args: dict) -> str:
     return (f"[复测已记录] {fid} → {findings.RETEST_CN.get(item['retest'], item['retest'])}"
             f"（原始证据保留）")
 
-
 async def tool_record_asset(tid: str, args: dict) -> str:
     try:
         node = await _a(graph.asset_upsert, str(args.get("kind") or "ip"), str(args.get("value") or ""),
                         parent=str(args.get("parent") or ""), note=str(args.get("note") or ""),
                         tid=tid, tested=bool(args.get("tested")))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return f"[资产写入失败] {type(e).__name__}: {e}"
     return (f"[资产] {node['id']} {node['kind']}:{node['value']}"
             f"{'（已测）' if node.get('tested') else ''}"
             f"{'，父=' + node['parent_id'] if node.get('parent_id') else ''}")
-
 
 async def tool_record_fact(tid: str, args: dict) -> str:
     text = str(args.get("text") or "").strip()
@@ -291,7 +271,6 @@ async def tool_record_fact(tid: str, args: dict) -> str:
                     parent_id=str(args.get("parent_id") or ""), asset_ids=aids)
     return f"[探索图] {node['id']} [{node['kind']}] {node['text'][:80]}"
 
-
 async def tool_graph_overview(tid: str, args: dict) -> str:
     ov = await _a(graph.overview, tid)
     kinds = "、".join(f"{k} {v}" for k, v in (ov.get("by_kind") or {}).items()) or "（暂无探索节点）"
@@ -300,17 +279,14 @@ async def tool_graph_overview(tid: str, args: dict) -> str:
             f"- 探索节点：{ov['exploration_nodes']}，边 {ov['edges']}，anchor {ov['anchors']}\n"
             f"- 节点类型分布：{kinds}")
 
-
 async def tool_coverage(tid: str, args: dict) -> str:
     md = await _a(graph.coverage_md, tid)
     return md or "资产图还是空的，先 record_asset 或用 nmap 跑一轮（结果会自动入图）。"
-
 
 async def tool_stack_status(tid: str, args: dict) -> str:
     return (noise.status_line() + "\n" +
             f"不可信输出边界：{'开' if boundary.is_enabled() else '关'}；"
             f"反轮询熔断：{'开' if loopguard.is_enabled() else '关'}")
-
 
 _HANDLERS = {
     "record_finding": tool_record_finding,
@@ -324,19 +300,17 @@ _HANDLERS = {
     "stack_status": tool_stack_status,
 }
 
-
 async def dispatch(tid: str, name: str, args: dict) -> str:
     fn = _HANDLERS.get(name)
     if fn is None:
         return f"[错误] 未知台账工具：{name}"
     try:
         return await fn(tid, args or {})
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return f"[台账异常] {type(e).__name__}: {e}"
 
-
 def auto_ingest(tid: str, text: str, nmap: bool = False) -> None:
-    """工具输出自动入资产图（同步，调用方放在线程里跑）：失败静默，不影响主流程。"""
+
     try:
         if nmap:
             graph.assets_from_nmap(text, tid)

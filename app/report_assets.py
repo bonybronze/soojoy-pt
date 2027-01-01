@@ -1,17 +1,8 @@
-"""客户报告 HTML 的透明化外观 + 3D 资产云（无外部依赖，单文件内嵌）。
-
-设计要点：
-- 报告正文不再用实色底：body 透明，另起一层固定 #pt-bg 铺主站同一张动态背景图，
-  表格/代码块/引用只留极淡半透明底，保证在白底或 GIF 上都可读；
-- 资产云按 graph.asset_list() 的真实条目渲染，**有多少资产就是多少个光点**（不抽样、不封顶），
-  点大小按资产类型/是否有漏洞区分，可拖拽旋转、滚轮缩放、悬停查看资产详情。
-"""
 from __future__ import annotations
 
 import json
 from typing import Any
 
-# 主站/控制台同一张动态背景（报告与控制台同源，相对路径可用；离线打开时退化为深色底）
 BG_URL = "/static/assets/bg.gif"
 
 REPORT_EXTRA_CSS = """
@@ -217,15 +208,13 @@ _CLOUD_JS = r"""
 })();
 """
 
-
 def _json_for_script(obj: Any) -> str:
-    """内联到 <script> 的 JSON：转义 </ 防止提前闭合，并避免非 ASCII 转义膨胀。"""
+
     s = json.dumps(obj, ensure_ascii=False)
     return s.replace("</", "<\\/")
 
-
 def build_cloud_html(assets: list[dict[str, Any]]) -> tuple[str, str]:
-    """返回 (资产云 HTML 片段, 需要内联的脚本片段)。资产条数=光点条数。"""
+
     slim = []
     for a in assets or []:
         slim.append({

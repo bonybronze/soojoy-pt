@@ -1,17 +1,3 @@
-"""主机运维库：授权客户服务器 / 运维通道 / 临时 webshell 与反弹会话的登记、加密存储与连接执行。
-
-设计要点：
-- 数据落盘 ``/data/access-hosts.json``（权限 600，原子替换），结构 ``{hosts:[...], audit:[...]}``；
-- 密码 / 私钥 / webshell 口令用 Fernet 对称加密，密钥单独存 ``/data/.hosts.key``（600），
-  API 列表与详情只回 ``has_*`` 标志，绝不回显明文或密文；
-- 通道分两类：``regular`` 正规运维通道（SSH/WinRM 账号密钥、客户授权 agent/堡垒机），
-  ``temp`` 临时通道（渗透 webshell / 反弹 shell），后者带到期与清理状态，维护结束应清理；
-- AI 拿到权限后通过 tools.register_access 直接写入 ``status=active``（d334 起免人工确认，
-  无障碍/专业模式一致），并写 host.auto_confirm 审计；手动新增同样为 active（auth_source=manual）；
-  历史 pending 条目在服务启动时由 migrate_auto_activate() 幂等升级；
-- 连接执行：SSH 走 asyncssh（exec + SFTP）；webshell 走 httpx 的命令型/PHP-eval 型 POST；
-  WinRM / 反弹 shell 首期只登记与引导，不做内置协议执行。
-"""
 from __future__ import annotations
 
 import json
@@ -36,7 +22,6 @@ KINDS = {"ssh", "winrm", "webshell", "revshell"}
 CHANNELS = {"regular", "temp"}
 STATUSES = {"pending", "active", "archived", "cleaned"}
 
-# 允许通过 PATCH 更新的普通字段（敏感字段单独处理）
 _PLAIN_FIELDS = [
     "name", "customer", "kind", "channel", "host", "port", "username",
     "ws_url", "ws_param", "ws_type", "shell_id", "expires_at", "notes",
@@ -49,10 +34,6 @@ _SECRET_FIELDS = {
     "ws_pass": "ws_pass_enc",
 }
 
-
-# ---------------------------------------------------------------------------
-# 加密
-# ---------------------------------------------------------------------------
 def _fernet() -> Fernet:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if KEY_PATH.exists():
@@ -66,12 +47,10 @@ def _fernet() -> Fernet:
             pass
     return Fernet(key)
 
-
 def enc_secret(value) -> str:
     if value is None or value == "":
         return ""
     return _fernet().encrypt(str(value).encode("utf-8")).decode("ascii")
-
 
 def dec_secret(token: str) -> str:
     if not token:
@@ -81,13 +60,8 @@ def dec_secret(token: str) -> str:
     except (InvalidToken, ValueError):
         return ""
 
-
-# ---------------------------------------------------------------------------
-# 持久化
-# ---------------------------------------------------------------------------
 def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
-
 
 def _load() -> dict:
     try:
@@ -98,10 +72,9 @@ def _load() -> dict:
     except FileNotFoundError:
         pass
     except Exception:
-        # 损坏文件保留现场，按空库处理；下次保存原子覆盖。
+
         pass
     return {"hosts": [], "audit": []}
-
 
 def _save(data: dict) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -113,7 +86,6 @@ def _save(data: dict) -> None:
     except OSError:
         pass
 
-
 def add_audit(action: str, host_id: str = "", detail: str = "", actor: str = "web") -> None:
     with _LOCK:
         data = _load()
@@ -124,15 +96,13 @@ def add_audit(action: str, host_id: str = "", detail: str = "", actor: str = "we
         data["audit"] = data["audit"][:_AUDIT_MAX]
         _save(data)
 
-
 def public_host(h: dict) -> dict:
-    """脱敏：剔除所有 *_enc 密文，只给 has_* 标志。"""
+
     out = {k: v for k, v in h.items() if not k.endswith("_enc")}
     out["has_password"] = bool(h.get("password_enc"))
     out["has_key"] = bool(h.get("key_enc"))
     out["has_ws_pass"] = bool(h.get("ws_pass_enc"))
     return out
-
 
 def list_hosts(status: str = "") -> dict:
     with _LOCK:
@@ -149,7 +119,6 @@ def list_hosts(status: str = "") -> dict:
             "audit": data["audit"][:50],
         }
 
-
 def get_host(hid: str) -> dict | None:
     with _LOCK:
         for h in _load()["hosts"]:
@@ -157,11 +126,10 @@ def get_host(hid: str) -> dict | None:
                 return h
     return None
 
-
 def _dedup_key(h: dict) -> tuple:
     kind = str(h.get("kind", "")).lower()
     port = int(h.get("port") or 0)
-    # 未显式填端口时按协议默认端口归一，避免“无端口”和“22/5985”被登记成两条。
+
     if not port:
         if kind == "ssh":
             port = 22
@@ -175,13 +143,12 @@ def _dedup_key(h: dict) -> tuple:
         str(h.get("ws_url", "")).strip().rstrip("/"),
     )
 
-
 def _normalize(data: dict, existing: dict | None = None) -> dict:
     h = dict(existing or {})
     for f in _PLAIN_FIELDS:
         if f in data and data[f] is not None:
             h[f] = data[f]
-    # 敏感字段：非空明文才覆盖；None/缺省保持不变；clear_* 显式清空。
+
     for plain, enc_field in _SECRET_FIELDS.items():
         if data.get("clear_" + plain):
             h[enc_field] = ""
@@ -218,7 +185,7 @@ def _normalize(data: dict, existing: dict | None = None) -> dict:
     if not h.get("name"):
         label = h.get("host") or h.get("ws_url") or h.get("shell_id") or h["id"]
         h["name"] = f"{h.get('kind','host')}:{label}"
-    # 枚举兜底
+
     if h["kind"] not in KINDS:
         h["kind"] = "ssh"
     if h["channel"] not in CHANNELS:
@@ -226,7 +193,6 @@ def _normalize(data: dict, existing: dict | None = None) -> dict:
     if h["status"] not in STATUSES:
         h["status"] = "active"
     return h
-
 
 def add_host(data: dict, *, status: str = "active", auth_source: str = "manual",
              source_task: str = "", actor: str = "web", auto_activate: bool = False) -> dict:
@@ -237,12 +203,12 @@ def add_host(data: dict, *, status: str = "active", auth_source: str = "manual",
         norm["auth_source"] = auth_source
         if source_task:
             norm["source_task"] = source_task
-        # 去重：同通道同目标已存在则更新（AI 重复登记不产生垃圾条目）。
+
         key = _dedup_key(norm)
         for i, old in enumerate(store["hosts"]):
             if _dedup_key(old) == key and key[1]:
                 merged = _normalize(data, old)
-                # 已确认的条目不因 AI 重复上报而降回 pending；auto_activate 时把历史 pending 直接升级。
+
                 was_pending = old.get("status") == "pending"
                 if was_pending:
                     merged["status"] = "active" if auto_activate else "pending"
@@ -268,7 +234,6 @@ def add_host(data: dict, *, status: str = "active", auth_source: str = "manual",
         )
         return public_host(norm)
 
-
 def confirm_host(hid: str, actor: str = "web") -> dict | None:
     with _LOCK:
         store = _load()
@@ -281,9 +246,8 @@ def confirm_host(hid: str, actor: str = "web") -> dict | None:
                 return public_host(h)
     return None
 
-
 def find_by_shell_id(shell_id: str) -> dict | None:
-    """按反弹监听/会话标识（通常是监听端口）查找 revshell 台账，供 listen 自动登记与 register_access 合并。"""
+
     sid = str(shell_id or "").strip()
     if not sid:
         return None
@@ -293,12 +257,8 @@ def find_by_shell_id(shell_id: str) -> dict | None:
                 return h
     return None
 
-
 def migrate_auto_activate() -> int:
-    """d334 策略变更：AI 登记通道免人工确认，把历史 pending 条目幂等升级为 active。
 
-    先统一落盘状态，再逐条写审计（add_audit 会重新读盘，避免覆盖尚未保存的状态修改）。
-    """
     with _LOCK:
         store = _load()
         pending = [h for h in store["hosts"] if h.get("status") == "pending"]
@@ -315,7 +275,6 @@ def migrate_auto_activate() -> int:
             )
         return len(pending)
 
-
 def update_host(hid: str, data: dict, actor: str = "web") -> dict | None:
     with _LOCK:
         store = _load()
@@ -329,7 +288,6 @@ def update_host(hid: str, data: dict, actor: str = "web") -> dict | None:
                 add_audit("host.update", hid, "编辑主机信息", actor)
                 return public_host(merged)
     return None
-
 
 def set_status(hid: str, status: str, actor: str = "web") -> dict | None:
     if status not in STATUSES:
@@ -347,7 +305,6 @@ def set_status(hid: str, status: str, actor: str = "web") -> dict | None:
                 return public_host(h)
     return None
 
-
 def delete_host(hid: str, actor: str = "web") -> bool:
     with _LOCK:
         store = _load()
@@ -358,7 +315,6 @@ def delete_host(hid: str, actor: str = "web") -> bool:
             add_audit("host.delete", hid, "删除主机登记（不影响目标上的文件/后门，需另行清理）", actor)
             return True
     return False
-
 
 def mark_test(hid: str, ok: bool, info: str = "") -> None:
     with _LOCK:
@@ -372,16 +328,7 @@ def mark_test(hid: str, ok: bool, info: str = "") -> None:
                 _save(store)
                 return
 
-
-# ---------------------------------------------------------------------------
-# 连接执行（SSH / SFTP / Webshell）
-# ---------------------------------------------------------------------------
 class _TunneledConn:
-    """经跳板建立的 SSH 连接：代理 conn.run / start_sftp_client，退出时连跳板一起关。
-
-    为什么需要它：控制台编排器与内网主机通常没有路由（Docker 网段隔离），
-    只能从已入库的入口主机跳进去；asyncssh 支持 tunnel= 复用跳板连接。
-    """
 
     def __init__(self, jump, conn):
         self._jump = jump
@@ -416,7 +363,6 @@ class _TunneledConn:
         except Exception:
             pass
 
-
 async def _connect_direct(h: dict, timeout: int):
     import asyncssh
     return await asyncssh.connect(
@@ -429,9 +375,8 @@ async def _connect_direct(h: dict, timeout: int):
         login_timeout=timeout,
     )
 
-
 async def ssh_connect(h: dict, timeout: int = 12):
-    """连 SSH；若该主机登记了 via（跳板 host_id），先连跳板再隧道到目标。"""
+
     import asyncssh
 
     via = str(h.get("via") or "").strip()
@@ -466,7 +411,6 @@ async def ssh_connect(h: dict, timeout: int = 12):
         raise
     return _TunneledConn(jump_conn, conn)
 
-
 async def ssh_exec(h: dict, cmd: str, timeout: int = 60) -> dict:
     async with await ssh_connect(h) as conn:
         r = await conn.run(cmd, timeout=timeout, check=False)
@@ -475,7 +419,6 @@ async def ssh_exec(h: dict, cmd: str, timeout: int = 60) -> dict:
             "out": (r.stdout or "").decode("utf-8", "ignore") if isinstance(r.stdout, bytes) else (r.stdout or ""),
             "err": (r.stderr or "").decode("utf-8", "ignore") if isinstance(r.stderr, bytes) else (r.stderr or ""),
         }
-
 
 async def sftp_list(h: dict, path: str) -> list[dict]:
     import stat as _stat
@@ -495,7 +438,6 @@ async def sftp_list(h: dict, path: str) -> list[dict]:
             items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
             return items
 
-
 async def sftp_read(h: dict, path: str, max_bytes: int = 2_000_000) -> dict:
     async with await ssh_connect(h) as conn:
         async with conn.start_sftp_client() as sftp:
@@ -510,7 +452,6 @@ async def sftp_read(h: dict, path: str, max_bytes: int = 2_000_000) -> dict:
             return {"content": data[:max_bytes].decode("utf-8", "ignore"),
                     "truncated": size > max_bytes, "size": size}
 
-
 async def sftp_write(h: dict, path: str, content: str) -> dict:
     async with await ssh_connect(h) as conn:
         async with conn.start_sftp_client() as sftp:
@@ -518,13 +459,11 @@ async def sftp_write(h: dict, path: str, content: str) -> dict:
                 await f.write(content.encode("utf-8"))
             return {"ok": True, "path": path, "bytes": len(content.encode("utf-8"))}
 
-
 async def sftp_mkdir(h: dict, path: str) -> dict:
     async with await ssh_connect(h) as conn:
         async with conn.start_sftp_client() as sftp:
             await sftp.mkdir(path)
             return {"ok": True, "path": path}
-
 
 async def sftp_delete(h: dict, path: str, is_dir: bool = False) -> dict:
     async with await ssh_connect(h) as conn:
@@ -535,22 +474,14 @@ async def sftp_delete(h: dict, path: str, is_dir: bool = False) -> dict:
                 await sftp.remove(path)
             return {"ok": True, "path": path}
 
-
 async def sftp_rename(h: dict, old: str, new: str) -> dict:
     async with await ssh_connect(h) as conn:
         async with conn.start_sftp_client() as sftp:
             await sftp.rename(old, new)
             return {"ok": True, "old": old, "new": new}
 
-
 async def ws_exec(h: dict, cmd: str, timeout: int = 30) -> dict:
-    """通过 webshell 执行命令。
 
-    ws_type:
-    - php-cmd：命令型一句话/大马，参数值即系统命令（如 system($_POST['x'])）；
-    - php-eval：菜刀 eval 型，参数值是 PHP 代码，这里包一层 system(shell_exec())；
-    - aspx-cmd / jsp-cmd：命令型（首期按同样表单 POST，复杂编码后续补）。
-    """
     import httpx
     url = (h.get("ws_url") or "").strip()
     param = h.get("ws_param") or "cmd"
@@ -559,13 +490,13 @@ async def ws_exec(h: dict, cmd: str, timeout: int = 30) -> dict:
         raise ValueError("webshell 缺少 URL")
 
     if wtype == "php-eval":
-        # 用 shell_exec 取输出；escapeshellarg 防止命令里的引号破坏 PHP。
+
         import shlex
         php = "echo shell_exec(" + json.dumps(cmd) + ");"
         data = {param: php}
     else:
         data = {param: cmd}
-    # 部分大马需要额外口令字段（ws_pass），附带提交。
+
     ws_pass = dec_secret(h.get("ws_pass_enc"))
     if ws_pass:
         data["pass"] = ws_pass
@@ -579,7 +510,6 @@ async def ws_exec(h: dict, cmd: str, timeout: int = 30) -> dict:
         "err": "" if resp.status_code == 200 else f"HTTP {resp.status_code}",
     }
 
-
 async def exec_on_host(h: dict, cmd: str, timeout: int = 60) -> dict:
     kind = h.get("kind")
     if kind == "ssh":
@@ -591,7 +521,6 @@ async def exec_on_host(h: dict, cmd: str, timeout: int = 60) -> dict:
     if kind == "revshell":
         return {"rc": 1, "out": "", "err": "反弹 Shell 为回连会话，暂不支持在主机终端直接执行；请用该条目上方的「反弹监听」查看回连日志/停止监听，或在任务数据流与 Kali 终端交互。"}
     return {"rc": 1, "out": "", "err": f"不支持的通道类型：{kind}"}
-
 
 async def test_host(h: dict) -> dict:
     kind = h.get("kind")

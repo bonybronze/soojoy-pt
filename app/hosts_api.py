@@ -1,8 +1,3 @@
-"""维护列表库 HTTP API（/api/hosts）。
-
-鉴权由 main.py 的会话中间件统一处理（/api/* 除白名单外都要登录）。
-所有写操作记审计；凭据只写不读（列表/详情脱敏）。
-"""
 from __future__ import annotations
 
 import re
@@ -15,7 +10,6 @@ from . import access_hosts as ah, revshell
 from .kali import kali
 
 router = APIRouter(prefix="/api/hosts", tags=["hosts"])
-
 
 class HostIn(BaseModel):
     name: str = ""
@@ -38,32 +32,26 @@ class HostIn(BaseModel):
     cleanup_note: str = ""
     authorized: bool = True
 
-
 class ExecIn(BaseModel):
     cmd: str = ""
     timeout: int = 60
 
-
 class FsWriteIn(BaseModel):
     path: str
     content: str = ""
-
 
 class FsPathIn(BaseModel):
     path: str = ""
     is_dir: bool = False
     new_path: str = ""
 
-
 class RevPayloadIn(BaseModel):
     lhost: str = ""
     shell: str = "auto"
 
-
 @router.get("")
 async def list_hosts(status: str = ""):
     return ah.list_hosts(status=status or "")
-
 
 @router.post("")
 async def create_host(body: HostIn):
@@ -75,7 +63,6 @@ async def create_host(body: HostIn):
     ah.add_audit("host.create", h["id"], f"手动新增 {h['kind']}/{h['channel']}", "web")
     return {"ok": True, "host": h}
 
-
 @router.post("/{hid}/confirm")
 async def confirm_host(hid: str):
     h = ah.confirm_host(hid, actor="web")
@@ -83,14 +70,12 @@ async def confirm_host(hid: str):
         return JSONResponse(status_code=404, content={"ok": False, "error": "主机不存在"})
     return {"ok": True, "host": h}
 
-
 @router.patch("/{hid}")
 async def update_host(hid: str, body: dict):
     h = ah.update_host(hid, body, actor="web")
     if not h:
         return JSONResponse(status_code=404, content={"ok": False, "error": "主机不存在"})
     return {"ok": True, "host": h}
-
 
 @router.post("/{hid}/status")
 async def set_status(hid: str, body: dict):
@@ -100,14 +85,12 @@ async def set_status(hid: str, body: dict):
         return JSONResponse(status_code=400, content={"ok": False, "error": "状态非法或主机不存在"})
     return {"ok": True, "host": h}
 
-
 @router.delete("/{hid}")
 async def delete_host(hid: str):
     ok = ah.delete_host(hid, actor="web")
     if not ok:
         return JSONResponse(status_code=404, content={"ok": False, "error": "主机不存在"})
     return {"ok": True}
-
 
 @router.post("/{hid}/test")
 async def test_host(hid: str):
@@ -118,9 +101,8 @@ async def test_host(hid: str):
     ah.add_audit("host.test", hid, ("成功：" if result["ok"] else "失败：") + result.get("info", "")[:300], "web")
     return result
 
-
 def _rev_port(h: dict) -> int:
-    """反弹条目优先用 port；旧数据只在 shell_id 里存了端口时兜底解析。"""
+
     try:
         p = int(h.get("port") or 0)
         if 1024 <= p <= 65535:
@@ -129,7 +111,6 @@ def _rev_port(h: dict) -> int:
         pass
     m = re.search(r"(\d{4,5})", str(h.get("shell_id") or ""))
     return int(m.group(1)) if m else revshell.DEFAULT_PORT
-
 
 @router.get("/{hid}/revstatus")
 async def rev_status(hid: str):
@@ -152,7 +133,6 @@ async def rev_status(hid: str):
         "rev_payload": h.get("rev_payload", ""),
     }
 
-
 @router.post("/{hid}/revstop")
 async def rev_stop(hid: str):
     h = ah.get_host(hid)
@@ -167,7 +147,6 @@ async def rev_stop(hid: str):
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
     ah.add_audit("host.revstop", hid, f"停止监听 :{port}：{(out or '')[:200]}", "web")
     return {"ok": True, "port": port, "output": out}
-
 
 @router.post("/{hid}/revpayload")
 async def rev_payload(hid: str, body: RevPayloadIn):
@@ -188,7 +167,6 @@ async def rev_payload(hid: str, body: RevPayloadIn):
     ah.add_audit("host.revpayload", hid, f"生成 Payload LHOST={lhost}:{port}", "web")
     return {"ok": True, "payload": text, "rev_lhost": lhost, "port": port}
 
-
 @router.post("/{hid}/exec")
 async def exec_host(hid: str, body: ExecIn):
     h = ah.get_host(hid)
@@ -207,7 +185,6 @@ async def exec_host(hid: str, body: ExecIn):
         ah.add_audit("host.exec_error", hid, f"{type(e).__name__}: {e}"[:300], "web")
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
 
-
 @router.get("/{hid}/fs/list")
 async def fs_list(hid: str, path: str = ""):
     h = ah.get_host(hid)
@@ -221,7 +198,6 @@ async def fs_list(hid: str, path: str = ""):
     except Exception as e:
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
 
-
 @router.get("/{hid}/fs/read")
 async def fs_read(hid: str, path: str):
     h = ah.get_host(hid)
@@ -232,7 +208,6 @@ async def fs_read(hid: str, path: str):
         return {"ok": True, **r}
     except Exception as e:
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
-
 
 @router.post("/{hid}/fs/write")
 async def fs_write(hid: str, body: FsWriteIn):
@@ -246,7 +221,6 @@ async def fs_write(hid: str, body: FsWriteIn):
     except Exception as e:
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
 
-
 @router.post("/{hid}/fs/mkdir")
 async def fs_mkdir(hid: str, body: FsPathIn):
     h = ah.get_host(hid)
@@ -254,7 +228,6 @@ async def fs_mkdir(hid: str, body: FsPathIn):
         return {"ok": True, **(await ah.sftp_mkdir(h, body.path))}
     except Exception as e:
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
-
 
 @router.post("/{hid}/fs/delete")
 async def fs_delete(hid: str, body: FsPathIn):
@@ -265,7 +238,6 @@ async def fs_delete(hid: str, body: FsPathIn):
         return {"ok": True, **r}
     except Exception as e:
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
-
 
 @router.post("/{hid}/fs/rename")
 async def fs_rename(hid: str, body: FsPathIn):

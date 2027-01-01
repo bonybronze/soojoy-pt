@@ -1,7 +1,3 @@
-"""二次渗透（报告续打）：把历史报告 + 事件转录 + 关联主机组装成新任务上下文。
-
-只做只读组装与目标解析，不执行命令；真正的任务创建/运行在 main.py。
-"""
 from __future__ import annotations
 
 import json
@@ -15,13 +11,11 @@ _REPORT_MD_LIMIT = 12000
 _TRANSCRIPT_LIMIT = 12000
 _MAX_HOSTS = 20
 
-
 def valid_tid(tid: str) -> bool:
     return bool(tid) and bool(_TID_RE.match(tid)) and ".." not in tid
 
-
 def report_target(tid: str) -> str:
-    """从任务内存 meta 取目标；任务记录被清理时回退持久化 runs/<tid>/meta.json。"""
+
     entry = events.manager.get(tid) or {}
     meta = entry.get("meta") or {}
     host = meta.get("target") or meta.get("host") or ""
@@ -33,7 +27,6 @@ def report_target(tid: str) -> str:
             except Exception:
                 host = ""
     return str(host).strip()
-
 
 def read_report_md(tid: str, limit: int = _REPORT_MD_LIMIT) -> str:
     p = REPORTS_DIR / f"{tid}.md"
@@ -47,9 +40,8 @@ def read_report_md(tid: str, limit: int = _REPORT_MD_LIMIT) -> str:
         text = text[:limit] + "\n\n……（报告较长已截断，完整内容请在报告中心下载 Markdown）"
     return text
 
-
 def related_hosts(tid: str, limit: int = _MAX_HOSTS) -> list[dict]:
-    """本任务自动登记的维护列表主机/会话（list_hosts 已脱敏，不含明文凭据）。"""
+
     try:
         data = access_hosts.list_hosts()
         hosts = data.get("hosts") or []
@@ -62,7 +54,6 @@ def related_hosts(tid: str, limit: int = _MAX_HOSTS) -> list[dict]:
         if len(out) >= limit:
             break
     return out
-
 
 def _format_hosts(hosts: list[dict]) -> str:
     if not hosts:
@@ -88,7 +79,6 @@ def _format_hosts(hosts: list[dict]) -> str:
             f"凭据：{'、'.join(cred) if cred else '无（需手动提供）'}{tags}{note}"
         )
     return "\n".join(lines)
-
 
 def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
                   include_hosts: bool = True) -> dict:
@@ -132,8 +122,7 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
             _format_hosts(hosts),
             "",
         ]
-    # d358：把上一轮落账的 finding（含原始证据与复测状态）带进续测上下文，
-    # 续测结束必须用 retest_finding 逐条给结论，而不是凭印象写「已修复」。
+
     try:
         ledger = findings.summary_md(tid)
     except Exception:
@@ -172,9 +161,8 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
         "host_count": len(hosts),
     }
 
-
 def build_manual_prompt(target: str, focus: str = "") -> str:
-    """手动模式给用户编辑的简短指令草稿；大段报告上下文由 context 字段单独携带。"""
+
     focus = (focus or "").strip() or (
         "推进报告中的未完成环节与利用链：漏洞复现、提权、凭据复用、内网横向；"
         "已确认成立或已排除的点不要重复测试。"

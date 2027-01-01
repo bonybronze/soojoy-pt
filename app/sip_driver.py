@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""soojoy-pt 电话通知的 Kali 侧 SIP 外呼驱动（由 orch 的 app/notify.py 通过 SSH 调用）。
-
-职责：
-  1. 按参数生成 baresip 配置（客户自建 SIP 服务器/分机/密码）；
-  2. 用 PTY 启动 baresip（stdio 模块在普通管道下无法 epoll，必须给 TTY）；
-  3. 注册后拨号，接通后把 TTS 生成的 WAV 作为音频源播放，播完挂断；
-  4. 最后一行输出 `RESULT {json}`，orch 据此判断成败。
-
-只依赖 Python 标准库；baresip 由 Kali apt 包提供（baresip / baresip-ffmpeg）。
-"""
 from __future__ import annotations
 
 import json
@@ -24,7 +13,6 @@ import wave
 
 RESULT_PREFIX = "RESULT "
 
-# 拨号后明确失败的 SIP 响应/状态（401 是注册/鉴权过程，baresip 会自动带凭据重试，不算失败）。
 FAIL_PATTERNS = [
     r"403 Forbidden", r"404 Not Found", r"480 Temporarily", r"486 Busy",
     r"487 Request Terminated", r"503 Service Unavailable", r"504 Server Timeout",
@@ -35,7 +23,6 @@ FAIL_PATTERNS = [
 ]
 ANSWER_PATTERNS = [r"call established", r"Call established", r"answered", r"200 OK"]
 
-
 def wav_seconds(path: str) -> float:
     try:
         with wave.open(path, "rb") as w:
@@ -43,10 +30,8 @@ def wav_seconds(path: str) -> float:
     except Exception:
         return 20.0
 
-
 def emit(obj: dict) -> None:
     print(RESULT_PREFIX + json.dumps(obj, ensure_ascii=False), flush=True)
-
 
 def build_config(a: dict, workdir: str, wav: str) -> tuple[str, str]:
     host = str(a.get("host", "")).strip()
@@ -68,15 +53,12 @@ def build_config(a: dict, workdir: str, wav: str) -> tuple[str, str]:
             f";auth_user={user};auth_pass={pwd};regint=3600;timeout=60"
         )
     else:
-        # IP 白名单/免注册中继：用外显号或分机号做 From。
+
         from_user = caller or user or "soojoy-pt"
         account = (
             f"<{scheme}:{from_user}@{host}:{port}{transport_param}>;regint=0;timeout=60"
         )
 
-    # ausrc 直接指向 WAV：接通后 baresip 会把文件当麦克风源发给对端；
-    # auplay 也选 aufile，避免容器无声卡时打开 portaudio/alsa 失败。
-    # 注意：baresip 1.1 的账号必须写在配置目录的 accounts 文件里，config 不放账号行。
     config_text = "\n".join([
         "module_path /usr/lib/baresip/modules",
         "module aufile.so",
@@ -91,7 +73,6 @@ def build_config(a: dict, workdir: str, wav: str) -> tuple[str, str]:
         "",
     ])
     return config_text, account + "\n"
-
 
 def main() -> int:
     try:
@@ -141,7 +122,7 @@ def main() -> int:
     auplay_sent = False
     fail = ""
     play_seconds = wav_seconds(wav)
-    # 拨通后至少给 3 秒建立媒体；播放时长 + 4 秒收尾。
+
     hangup_at = None
 
     def send(line: str) -> None:
@@ -166,7 +147,7 @@ def main() -> int:
 
                 if not ready and "baresip is ready" in low:
                     ready = True
-                    # 等注册（REGISTER 200 OK）落定；免注册场景也不影响。
+
                     time.sleep(3.0)
                     send(f"dial {target_uri}")
                     dial_sent = True
@@ -174,7 +155,7 @@ def main() -> int:
 
                 if dial_sent and not established:
                     if any(re.search(p, text, re.I) for p in ANSWER_PATTERNS):
-                        # 仅在拨号之后的 200 OK 才算接通（注册阶段的 200 OK 被时间窗排除）。
+
                         if time.time() - dial_at > 0.8:
                             established = True
                             ans_at = time.time()
@@ -230,7 +211,6 @@ def main() -> int:
         reason = fail or "播放阶段异常"
     emit({"ok": False, "established": established, "detail": reason, "tail": tail})
     return 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,14 +1,3 @@
-"""漏洞台账（d358）：证据绑定 + 验证状态 + POE 等级 + 复测结论。
-
-设计对齐 ARTEX 的 "findings with evidence"：
-- 每条 finding 可绑定真实请求/响应原文与逐字证据片段（不靠 AI 复述）；
-- `status`：unverified（仅推断）/ verified（证据 + POE≥2 支撑）/ cannot_confirm（无法确认）；
-- `poe`：1=理论或版本推断，2=有真实响应/回显证据，3=已复现（拿到会话/数据/执行结果）；
-- `retest`：none / still_reproducible / fixed / cannot_confirm，复测**保留**原始证据与历史，
-  只追加结论，不覆盖原始记录。
-
-存储：数据卷 /data/findings.json（原子写）。全部操作是同步小文件，调用方用 to_thread 包装即可。
-"""
 from __future__ import annotations
 
 import json
@@ -33,13 +22,11 @@ RETESTS = tuple(RETEST_CN.keys())
 
 _lock = threading.Lock()
 
-
 def _path() -> Path:
     p = Path(getattr(config.settings, "findings_path", "") or
              (Path(config.settings.data_dir) / "findings.json"))
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
-
 
 def _load() -> dict:
     p = _path()
@@ -55,13 +42,11 @@ def _load() -> dict:
     data.setdefault("items", [])
     return data
 
-
 def _save(data: dict) -> None:
     p = _path()
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, p)
-
 
 def _norm_sev(v: str) -> str:
     s = (v or "").strip().lower()
@@ -70,11 +55,10 @@ def _norm_sev(v: str) -> str:
     s = alias.get(s, s)
     return s if s in SEVERITIES else "medium"
 
-
 def add(tid: str, target: str, title: str, severity: str = "medium", *,
         category: str = "", asset: str = "", request: str = "", response: str = "",
         evidence: str = "", poe: int = 1, note: str = "", asset_id: str = "") -> dict:
-    """登记一条漏洞；有证据且 POE≥2 直接判为 verified，否则 unverified。"""
+
     title = (title or "").strip()
     if not title:
         raise ValueError("title 不能为空")
@@ -110,14 +94,12 @@ def add(tid: str, target: str, title: str, severity: str = "medium", *,
         _save(data)
     return item
 
-
 def get(fid: str) -> dict | None:
     with _lock:
         for it in _load()["items"]:
             if it.get("id") == fid:
                 return dict(it)
     return None
-
 
 def list_all(tid: str | None = None, target: str | None = None) -> list[dict]:
     with _lock:
@@ -129,7 +111,6 @@ def list_all(tid: str | None = None, target: str | None = None) -> list[dict]:
     items.sort(key=lambda i: (-{"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}.get(i.get("severity"), 0),
                               i.get("created_at") or 0))
     return items
-
 
 def _update(fid: str, **kw) -> dict | None:
     with _lock:
@@ -143,7 +124,6 @@ def _update(fid: str, **kw) -> dict | None:
             return dict(it)
     return None
 
-
 def _append_history(fid: str, action: str, detail: str, by: str = "ai") -> None:
     with _lock:
         data = _load()
@@ -156,10 +136,9 @@ def _append_history(fid: str, action: str, detail: str, by: str = "ai") -> None:
             _save(data)
             return
 
-
 def verify(fid: str, *, evidence: str = "", poe: int | None = None,
            note: str = "", cannot: bool = False) -> dict | None:
-    """人工/AI 确认漏洞；证据不足时如实标 cannot_confirm，不硬抬成 verified。"""
+
     it = get(fid)
     if not it:
         return None
@@ -176,9 +155,8 @@ def verify(fid: str, *, evidence: str = "", poe: int | None = None,
     _append_history(fid, "verify", f"status={status} poe={p} note={note[:300]}", "ai")
     return upd
 
-
 def retest(fid: str, result: str, *, note: str = "", evidence: str = "") -> dict | None:
-    """记录复测结论：仍可复现 / 已修复 / 无法确认。原始证据与历史一律保留。"""
+
     result = (result or "").strip().lower()
     alias = {"可复现": "still_reproducible", "仍可复现": "still_reproducible", "reproducible": "still_reproducible",
              "fixed": "fixed", "已修复": "fixed", "修复": "fixed",
@@ -196,7 +174,7 @@ def retest(fid: str, result: str, *, note: str = "", evidence: str = "") -> dict
         "retest_note": (note or "").strip()[:2000],
         "retest_at": time.time(),
     }
-    # 复测拿到的新证据只追加，不覆盖原始 response；原始证据保留在 history 里。
+
     if evidence and evidence.strip() and evidence.strip() != (it.get("evidence") or "").strip():
         kw["retest_evidence"] = evidence.strip()[:8000]
     if ev:
@@ -204,7 +182,6 @@ def retest(fid: str, result: str, *, note: str = "", evidence: str = "") -> dict
     upd = _update(fid, **kw)
     _append_history(fid, "retest", f"result={result} note={note[:300]}", "ai")
     return upd
-
 
 def render_item_md(it: dict, full: bool = True) -> str:
     lines = [
@@ -226,7 +203,6 @@ def render_item_md(it: dict, full: bool = True) -> str:
         if it.get("evidence"):
             lines.append("\n逐字证据：\n> " + it["evidence"][:2000].replace("\n", "\n> "))
     return "\n".join(lines)
-
 
 def summary_md(tid: str | None = None, target: str | None = None, full: bool = True) -> str:
     items = list_all(tid=tid, target=target)

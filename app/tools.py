@@ -1,16 +1,10 @@
-"""工具注册表、参数校验与执行分发。
-
-- 结构化工具（run_nmap）对 target 做白名单硬校验，参数走枚举/正则，避免 shell 注入；
-- run_shell 是受限通用通道：危险命令拦截 + 首工具按需安装 + 全程流式与审计；
-- 所有工具输出既实时推给前端，也截断后回灌给大模型。
-"""
 import asyncio
 import re
 import shlex
 
 from . import (
-    access_hosts, config, events, guard, hexbrain, honeypot, ledger_tools, msf, noise, revshell,
-    selfnet, shell_stream, skill_kb, skills_lib,
+    access_hosts, config, cve_db, events, guard, hexbrain, honeypot, ledger_tools, msf, noise,
+    revshell, selfnet, shell_stream, skill_kb, skills_lib,
 )
 from .kali import TOOL_PACKAGES, kali
 
@@ -205,16 +199,40 @@ TOOL_SCHEMAS = [
                         "enum": ["suspected", "confirmed"],
                         "description": "suspected=高度疑似（默认，仍立即停止）；confirmed=已确认蜜罐",
                     },
+                    "signals": {
+                        "type": "string",
+                        "description": "可选：本次观察到的独立异常行为，用分号分隔（如“22/80/3306 banner 完全一致；随机口令也返回登录成功；延迟恒为 3.0s”）",
+                    },
                 },
                 "required": ["evidence"],
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "cve_lookup",
+            "description": (
+                "在本地 NVD 全量 CVE 库里按产品/版本/关键词查已知漏洞（离线，不联网）。"
+                "拿到目标指纹（如 nginx 1.18、wordpress 插件名、apache:log4j）后先用它缩小范围，"
+                "再决定验证哪几个 CVE；结果只是“该产品存在这些漏洞”，版本是否受影响要自己比对。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "产品/组件/关键词，可带版本，如 apache:log4j、nginx 1.18、wordpress plugin contact-form-7",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
-
 def available_schemas() -> list[dict]:
-    """基础工具始终挂载；HexBrain 启用时挂状态工具，数据库就位后再挂检索工具。"""
+
     schemas = list(TOOL_SCHEMAS)
     if hexbrain.is_enabled():
         schemas.append(hexbrain.STATUS_SCHEMA)
@@ -222,14 +240,13 @@ def available_schemas() -> list[dict]:
             schemas.extend(hexbrain.TOOL_SCHEMAS)
     if skill_kb.is_enabled() and skill_kb.available():
         schemas.extend(skill_kb.TOOL_SCHEMAS)
-    # Metasploit：默认 auto —— 首次调用会自动安装 metasploit-framework 并拉起 msfrpcd。
+
     if msf.available():
         schemas.append(msf.STATUS_SCHEMA)
         schemas.extend(msf.TOOL_SCHEMAS)
-    # 台账与双图（d358）：登记漏洞/资产/进展，任何时候都挂载（纯本地写入，不打目标）。
+
     schemas.extend(ledger_tools.TOOL_SCHEMAS)
     return schemas
-
 
 def _truncate(text: str) -> str:
     limit = config.settings.max_tool_output_chars
@@ -243,13 +260,11 @@ def _truncate(text: str) -> str:
         + text[-tail:]
     )
 
-
 async def _emit_output(tid: str, stream: str, chunk: str):
     events.manager.emit(tid, "tool.output", {"stream": stream, "chunk": chunk})
 
-
 async def _maybe_ensure_first_tool(tid: str, command: str):
-    """若命令首词是已知工具且未安装，则按需安装（安装日志实时推送）。"""
+
     m = re.match(
         r"^\s*(?:sudo\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*([A-Za-z0-9_.\-]+)",
         command or "",
@@ -259,7 +274,6 @@ async def _maybe_ensure_first_tool(tid: str, command: str):
     binary = m.group(1)
     if binary in TOOL_PACKAGES and not await kali.is_installed(binary):
         await kali.ensure_tool(binary, lambda s, c: _emit_output(tid, s, c))
-
 
 async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure: bool = True) -> str:
     mgr = events.manager
@@ -272,7 +286,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
     if ensure:
         try:
             await _maybe_ensure_first_tool(tid, command)
-        except Exception as e:  # 安装检查失败不应阻断执行
+        except Exception as e:
             mgr.emit(tid, "tool.output", {"stream": "stderr", "chunk": f"[pt] 工具检查失败：{e}\n"})
 
     timeout = max(1, min(int(timeout or config.settings.tool_timeout), 900))
@@ -280,7 +294,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
 
     orig_command = command
     stream_note = ""
-    # 1) 末尾缓冲型 tail/head 改为实时流式过滤器（保守，不确定就不改）。
+
     try:
         new_cmd, changed, note = shell_stream.streamify_command(command)
         if changed and await shell_stream.ensure_filter(kali):
@@ -288,7 +302,7 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
             stream_note = note
     except Exception:
         pass
-    # 2) Python 在管道下默认块缓冲 stdout，爆破/枚举脚本的 print 会攒批；强制无缓冲。
+
     if not command.lstrip().startswith("export "):
         command = "export PYTHONUNBUFFERED=1; " + command
 
@@ -343,12 +357,11 @@ async def _exec_shell(tid: str, command: str, timeout: int | None = None, ensure
     body += f"[exit={result['rc']} duration={result['duration']}s{flag_txt}]"
     return _truncate(body)
 
-
 async def _run_nmap(tid: str, args: dict) -> str:
     target = str(args.get("target", "")).strip()
     ok, reason = guard.is_target_allowed(target)
     if not ok:
-        # d358：内网横向任务里对私有地址自动加白（有界、可审计）
+
         grant = guard.intranet_autogrant(tid, target, note="run_nmap")
         if grant:
             events.manager.emit(tid, "allowlist.auto", {"target": target, "note": grant})
@@ -365,9 +378,6 @@ async def _run_nmap(tid: str, args: dict) -> str:
     if not ports_ok:
         return f"[参数错误] {ports_reason}"
 
-    # 容器化自检适配：浏览器默认目标 127.0.0.1:8090 是宿主映射口，在 kali 容器内
-    # 不可达；原始目标已在上面通过白名单，这里仅把“控制台自身”透明路由到 orchestrator，
-    # 不新增授权目标、不绕过白名单。
     raw_target = target
     adapt = selfnet.adapt_nmap_target(target, ports)
     if adapt.get("changed"):
@@ -381,9 +391,6 @@ async def _run_nmap(tid: str, args: dict) -> str:
     if not await kali.ensure_tool("nmap", lambda s, c: _emit_output(tid, s, c)):
         return "[错误] nmap 按需安装失败，无法执行；请在 Kali 容器内手动 apt-get install nmap 后重试。"
 
-    # -n 跳过反向 DNS（避免 PTR 解析超时）；--max-retries 1 减少被防火墙 DROP 端口的重传等待；
-    # --stats-every 让非 TTY 管道也每 10s 打印一行进度（否则 nmap 扫描期间完全静默，前端像卡死）；
-    # --host-timeout 让 nmap 在工具硬超时前自行收尾并输出已发现端口，避免被强杀后零结果。
     host_timeout = {"quick": 240, "service": 500, "full": 800}[profile]
     parts = [
         "nmap", "-Pn", "-n", "-T4", "--open", "-sV",
@@ -399,21 +406,18 @@ async def _run_nmap(tid: str, args: dict) -> str:
     parts.append(shlex.quote(target))
     command = " ".join(parts)
 
-    # 工具硬超时比 host-timeout 多约 60s，留给 nmap 收尾与输出回传。
     timeout = {"quick": 300, "service": 600, "full": 900}[profile]
-    # d358 噪声治理：按 host 取令牌，避免把客户生产系统打出流量尖峰。
+
     try:
         await noise.pace_text(target)
     except Exception:
         pass
     out = await _exec_shell(tid, command, timeout=timeout, ensure=False)
 
-    # 适配说明除实时事件推前端外，也拼进工具返回回灌给模型，让 AI/报告知道实际扫描地址。
     adapt_note = (adapt.get("note") or "") if adapt.get("changed") else ""
     if adapt_note:
         out = adapt_note + "\n" + out
 
-    # 未做地址适配的 loopback 目标若零端口，补容器网络诊断，避免 AI 反复空扫。
     if not adapt.get("changed"):
         try:
             diag = selfnet.empty_loopback_hint(raw_target, out)
@@ -424,19 +428,17 @@ async def _run_nmap(tid: str, args: dict) -> str:
             pass
     return out
 
-
 async def _run_shell(tid: str, args: dict) -> str:
     command = str(args.get("command", "")).strip()
     if not command:
         return "[参数错误] command 不能为空"
     timeout = args.get("timeout")
-    # d358 噪声治理：命令里出现 URL/IP 时按 host 限速（纯本地命令不受影响）。
+
     try:
         await noise.pace_text(command)
     except Exception:
         pass
     return await _exec_shell(tid, command, timeout=timeout, ensure=True)
-
 
 async def _reverse_shell(tid: str, args: dict) -> str:
     action = str(args.get("action", "payload")).strip()
@@ -475,9 +477,8 @@ async def _reverse_shell(tid: str, args: dict) -> str:
         return await _exec_shell(tid, revshell.listener_stop_cmd(port), timeout=30, ensure=False)
     return f"[参数错误] 未知 action：{action}"
 
-
 async def _auto_register_listener(tid: str, port: int, args: dict, start_out: str) -> None:
-    """监听拉起成功后，自动在「维护列表」登记一条 revshell 临时通道（与 register_access 按 shell_id 合并）。"""
+
     try:
         lhost = str(args.get("lhost", "")).strip()
         if not lhost:
@@ -527,20 +528,18 @@ async def _auto_register_listener(tid: str, port: int, args: dict, start_out: st
                 "id": rec["id"], "name": rec.get("name"),
                 "kind": "revshell", "status": "active",
             })
-    except Exception as e:  # 台账登记失败不影响监听本身
+    except Exception as e:
         try:
             events.manager.emit(tid, "host.register_error",
                                 {"error": f"{type(e).__name__}: {e}"})
         except Exception:
             pass
 
-
 async def _read_skill(_tid: str, args: dict) -> str:
     skill = str(args.get("skill", "")).strip()
     if not skill:
         return "[参数错误] skill 不能为空"
     return skills_lib.read_skill(skill)
-
 
 async def _register_access(tid: str, args: dict) -> str:
     host = str(args.get("host", "")).strip()
@@ -549,7 +548,7 @@ async def _register_access(tid: str, args: dict) -> str:
         return "[参数错误] host 不能为空（反弹 shell 也请填写目标/回调地址）"
     ok, reason = guard.is_target_allowed(host)
     if not ok:
-        # d358：内网横向任务里发现的私有地址自动加白（有界、可审计），其余仍硬拦截
+
         grant = guard.intranet_autogrant(tid, host, note="register_access")
         if grant:
             events.manager.emit(tid, "allowlist.auto", {"host": host, "note": grant})
@@ -567,7 +566,7 @@ async def _register_access(tid: str, args: dict) -> str:
     existing = access_hosts.find_by_shell_id(shell_id) if (kind == "revshell" and shell_id) else None
     try:
         if existing:
-            # 与 reverse_shell listen 自动登记的监听条目合并，避免同一反弹会话产生两条台账。
+
             rec = access_hosts.update_host(existing["id"], dict(args), actor="ai")
             if rec and rec.get("status") != "active":
                 rec = access_hosts.set_status(rec["id"], "active", actor="ai")
@@ -594,7 +593,6 @@ async def _register_access(tid: str, args: dict) -> str:
         "客户报告仍须按要求原样记录凭据与获取过程。"
     )
 
-
 async def _host_exec(tid: str, args: dict) -> str:
     hid = str(args.get("host_id", "")).strip()
     cmd = str(args.get("command", "")).strip()
@@ -617,7 +615,7 @@ async def _host_exec(tid: str, args: dict) -> str:
     except Exception as e:
         access_hosts.add_audit("host.exec_ai_error", hid, f"{type(e).__name__}: {e}"[:300], actor="ai")
         via_note = ""
-        # d358：内网横向任务里，内网主机常常只从入口主机可达。直连失败时自动经入口主机重试一次。
+
         vid = ""
         if not str(h.get("via") or "").strip() and (h.get("kind") or "") == "ssh" and guard.is_intranet_task(tid):
             vid = guard.intranet_entry_hint(tid)
@@ -657,7 +655,6 @@ async def _host_exec(tid: str, args: dict) -> str:
         out = out[:limit] + "\n…[输出已截断]"
     return (via_note or "") + f"[host {h.get('name')} rc={r.get('rc')}]\n{out}"
 
-
 async def _list_tools(tid: str, _args: dict) -> str:
     status = await kali.installed_status()
     events.manager.emit(tid, "tool.result", {"tool": "list_tools", "installed": status})
@@ -666,9 +663,8 @@ async def _list_tools(tid: str, _args: dict) -> str:
         lines.append(f"  {binary:<14} {'已安装' if installed else '未安装（按需）'}")
     return "\n".join(lines)
 
-
 async def _report_honeypot(tid: str, args: dict) -> str:
-    """AI 判定目标是蜜罐：固定证据 → 告警 → 立即停止整个任务。"""
+
     evidence = str(args.get("evidence") or "").strip()
     reason = str(args.get("reason") or "").strip() or "AI 判定目标为蜜罐/诱捕环境"
     level = str(args.get("level") or "suspected")
@@ -677,12 +673,20 @@ async def _report_honeypot(tid: str, args: dict) -> str:
             "[拒绝] report_honeypot 必须提供 evidence：把触发判定的真实原文贴进来"
             "（banner、HTTP 响应头/正文、端口指纹、登录返回等），不要只写结论。"
         )
+    ok, why = honeypot.validate_evidence(evidence, reason, str(args.get("signals") or ""))
+    if not ok:
+        events.manager.emit(tid, "honeypot.rejected", {"reason": reason[:200], "why": why[:300]})
+        return (
+            "[拒绝 · 证据不足，任务继续] " + why
+            + "\n取证建议：先只跑低噪声探测（banner 抓取、单次 GET 首页、不存在路径对比），"
+            "把真实响应原文拼进 evidence 再调用；确认是正常业务就在总结里写清为什么不是蜜罐。"
+        )
     target = ""
     try:
         target = ((events.manager.get(tid) or {}).get("meta") or {}).get("target", "") or ""
-    except Exception:  # noqa: BLE001
+    except Exception:
         target = ""
-    rec = honeypot.mark_and_emit(tid, target, evidence, reason, level)
+    rec = honeypot.mark_and_emit(tid, target, evidence, f"{reason}｜证据判定：{why}", level)
     events.manager.emit(tid, "honeypot.stop", {"reason": rec.get("reason", ""), "file": rec.get("file", "")})
     return (
         "[蜜罐告警 · 已紧急停止] 证据已固定并落盘，本任务不再执行任何命令。\n"
@@ -692,9 +696,16 @@ async def _report_honeypot(tid: str, args: dict) -> str:
         "注意：不要再尝试任何探测、爆破或利用；直接输出中文总结（含判定依据与已固定的证据、已排除的误判可能）。"
     )
 
+async def _cve_lookup(_tid: str, args: dict) -> str:
+
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "[错误] cve_lookup 需要 query（产品/组件/关键词）。"
+    res = await asyncio.to_thread(cve_db.lookup, query)
+    return cve_db.format_for_ai(res)
 
 async def dispatch(tid: str, name: str, args: dict) -> str:
-    # d360：已判定蜜罐的任务一律拒绝再执行任何工具（模型可能还想“再确认一下”）。
+
     if honeypot.tripped(tid) and name != "report_honeypot":
         return "[已停止] 本任务已判定目标为蜜罐/诱捕环境，全部测试已紧急终止，不再执行任何命令。请直接输出收尾说明。"
     events.manager.emit(tid, "tool.call", {"name": name, "arguments": args})
@@ -713,6 +724,8 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             result = await _register_access(tid, args)
         elif name == "report_honeypot":
             result = await _report_honeypot(tid, args)
+        elif name == "cve_lookup":
+            result = await _cve_lookup(tid, args)
         elif name == "host_exec":
             result = await _host_exec(tid, args)
         elif name == "hb_status" or name.startswith("hb_"):
@@ -725,11 +738,10 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             result = await ledger_tools.dispatch(tid, name, args)
         else:
             result = f"[错误] 未知工具：{name}"
-    except Exception as e:  # 工具异常不能炸掉整个 agent 循环
+    except Exception as e:
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
-    # d360：被动蜜罐嗅探——命令输出里出现 Cowrie/Kippo/HFish/Canary 等特征时，
-    # 只在结果尾部追加提醒，让模型先取证再判定，不擅自代替模型下结论。
+
     if name in ("run_shell", "run_nmap", "host_exec") and isinstance(result, str) and result:
         hits = honeypot.scan_output(result)
         if hits and not honeypot.tripped(tid):
@@ -739,7 +751,7 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
                 "先把证据原文贴进 report_honeypot(evidence=..., reason=...) 让后端固定证据并立即停任务，"
                 "不要再发起新的探测或利用尝试；若判断是正常业务，必须在总结里写清为什么不是蜜罐。"
             )
-    # d358：跑完扫描/命令后把新资产自动入图（后台线程，失败静默，不拖慢主流程）。
+
     if name in ("run_nmap", "run_shell") and isinstance(result, str) and result:
         try:
             asyncio.create_task(
@@ -749,9 +761,8 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             pass
     return result
 
-
 async def run_direct(tid: str, command: str):
-    """direct 模式：不经大模型，直接执行一条命令（终端直连/底座自检）。"""
+
     mgr = events.manager
     mgr.update_meta(tid, status="running")
     mgr.emit(tid, "task.started", {"mode": "direct", "command": command})
@@ -765,7 +776,7 @@ async def run_direct(tid: str, command: str):
 
     try:
         await _exec_shell(tid, command, ensure=True)
-        # 用户在命令执行期间停止：run_stream 已 kill 进程，这里如实标记 stopped，避免被 done 覆盖。
+
         if mgr.is_stopped(tid):
             mgr.emit(tid, "task.stopped", {"reason": "用户停止"})
             mgr.update_meta(tid, status="stopped")
@@ -776,7 +787,6 @@ async def run_direct(tid: str, command: str):
         msg = f"{type(e).__name__}: {e}"
         mgr.emit(tid, "task.error", {"message": msg})
         mgr.update_meta(tid, status="error", error=msg[:500])
-
 
 async def installed_status() -> dict[str, bool]:
     return await kali.installed_status()

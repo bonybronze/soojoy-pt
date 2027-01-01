@@ -1,9 +1,3 @@
-"""任务管理器 + 进程内事件总线。
-
-- 每个任务维护一个有序事件列表（用于 SSE 回放）和若干订阅队列；
-- 事件同时追加到 data/runs/<task_id>/events.jsonl，任务元信息写 meta.json，
-  进程重启后可从磁盘恢复任务列表与历史。
-"""
 import asyncio
 import json
 import time
@@ -11,7 +5,6 @@ import uuid
 from pathlib import Path
 
 from . import config
-
 
 class TaskManager:
     def __init__(self):
@@ -38,8 +31,7 @@ class TaskManager:
                         "seq": 0,
                         "stop_emitted": False,
                     }
-                    # 服务重启后没有协程继续跑 running/queued 任务；若仍标记运行中，
-                    # 前端会永久显示“运行中”，且停止信号无人消费。启动时统一回收为 stopped。
+
                     if meta.get("status") in ("running", "queued"):
                         meta["status"] = "stopped"
                         meta["interrupted"] = True
@@ -161,12 +153,7 @@ class TaskManager:
         return False
 
     def mark_stopped(self, tid: str, reason: str = "用户停止") -> bool:
-        """把 running/queued 任务立即落盘为 stopped（幂等）。
 
-        用于停止接口的 UI 兜底：停止信号已发，但协程可能卡在单次长 LLM/工具调用，
-        或任务是服务重启后的孤儿（无协程消费信号）。已处于终态的任务不改写。
-        返回是否发生状态变更。
-        """
         t = self._tasks.get(tid)
         if not t:
             return False
@@ -179,11 +166,7 @@ class TaskManager:
         return True
 
     def emit_stopped_once(self, tid: str, reason: str = "用户停止", extra: dict | None = None):
-        """终态 task.stopped 只发一次（停止接口即时推送与 agent 收尾可能各发一次）。
 
-        停止接口在模型请求仍在飞行时先调用本方法，让前端立即关闭事件流、恢复输入；
-        后台 agent 协程稍后收尾时再次调用会被去重，避免终端打印两条“已停止”。
-        """
         t = self._tasks.get(tid)
         if not t or t.get("stop_emitted"):
             return None
@@ -196,6 +179,5 @@ class TaskManager:
     def is_stopped(self, tid: str) -> bool:
         t = self._tasks.get(tid)
         return bool(t and t["stop"].is_set())
-
 
 manager = TaskManager()

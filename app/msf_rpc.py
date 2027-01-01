@@ -1,13 +1,3 @@
-"""极简 MessagePack 编解码 + Metasploit RPC（msfrpcd）客户端。
-
-为什么不用 pymetasploit3 / msgpack：
-- 编排器镜像里没有这两个依赖，OTA 只下发 app/ 下的文件，装不了 pip 包；
-- msfrpcd 的 RPC 只用到 msgpack 的一个子集，自己实现 150 行就能覆盖，零依赖、可热更。
-
-安全：
-- msfrpcd 只在 compose 内网监听（不映射到宿主机），密码随机生成后落在容器 /data 卷；
-- 所有参数做换行/NUL 过滤，避免把 msfconsole 控制台当成命令注入入口。
-"""
 from __future__ import annotations
 
 import json
@@ -18,14 +8,8 @@ from typing import Any
 
 __all__ = ["packb", "unpackb", "MsfRpc", "MsfError"]
 
-
 class MsfError(RuntimeError):
-    """RPC 返回 result != success，或网络层失败。"""
-
-
-# ---------------------------------------------------------------------------
-# MessagePack（子集）
-# ---------------------------------------------------------------------------
+        pass
 
 def _pack(obj: Any, buf: bytearray) -> None:
     if obj is None:
@@ -94,32 +78,24 @@ def _pack(obj: Any, buf: bytearray) -> None:
         for k, v in obj.items():
             _pack(k, buf)
             _pack(v, buf)
-    else:  # pragma: no cover - 内部只会传上面这些类型
+    else:
         raise TypeError(f"msgpack: 不支持的类型 {type(obj)!r}")
-
 
 def packb(obj: Any) -> bytes:
     buf = bytearray()
     _pack(obj, buf)
     return bytes(buf)
 
-
 def _need(b: bytes, i: int, n: int) -> None:
     if i + n > len(b):
         raise ValueError("msgpack: 数据被截断")
 
-
 def _bin_or_str(raw: bytes) -> Any:
-    """msfrpcd（Ruby msgpack）会把 Hash 的键、错误文本按 bin/raw 打包。
 
-    解码时优先当 UTF-8 文本处理，否则 dict 里全是 b'result' 这种字节键，取值会全部落空；
-    确实解不出文本的（二进制 payload）保留 bytes。
-    """
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return raw
-
 
 def _unpack(b: bytes, i: int) -> tuple[Any, int]:
     _need(b, i, 1)
@@ -206,14 +182,12 @@ def _unpack(b: bytes, i: int) -> tuple[Any, int]:
         return _unpack_map(b, i + n, ln)
     raise ValueError(f"msgpack: 未知类型字节 0x{c:02x}")
 
-
 def _unpack_array(b: bytes, i: int, n: int) -> tuple[list, int]:
     out = []
     for _ in range(n):
         v, i = _unpack(b, i)
         out.append(v)
     return out, i
-
 
 def _unpack_map(b: bytes, i: int, n: int) -> tuple[dict, int]:
     out = {}
@@ -223,27 +197,19 @@ def _unpack_map(b: bytes, i: int, n: int) -> tuple[dict, int]:
         out[k] = v
     return out, i
 
-
 def unpackb(data: bytes | bytearray) -> Any:
     val, _ = _unpack(bytes(data), 0)
     return val
 
-
-# ---------------------------------------------------------------------------
-# RPC 客户端
-# ---------------------------------------------------------------------------
-
 _BAD_CHARS = ("\n", "\r", "\x00")
 
-
 def _clean(name: str, value: Any) -> Any:
-    """模块选项值过滤控制字符：防止把 msfconsole 当命令注入入口（同类 CVE 的加固点）。"""
+
     if isinstance(value, str) and any(ch in value for ch in _BAD_CHARS):
         raise MsfError(f"参数 {name} 含换行/空字节，已拒绝")
     if isinstance(name, str) and any(ch in name for ch in _BAD_CHARS):
         raise MsfError("参数名含换行/空字节，已拒绝")
     return value
-
 
 class MsfRpc:
     def __init__(self, host: str, port: int = 55553, password: str = "",
@@ -258,10 +224,6 @@ class MsfRpc:
         scheme = "https" if ssl else "http"
         self.url = f"{scheme}://{host}:{port}/api/"
 
-    # -- 底层 ------------------------------------------------------------
-    # 请求体必须是 msgpack **数组**：[method, token, *params]（认证用 ["auth.login", user, pass]），
-    # 这是 msfrpcd service.rb 的硬性约定：msg.kind_of?(Array) 且首元素是 "group.function"，
-    # 认证类方法再按调用顺序取 token 与参数。传 map 会直接被判 "Invalid Message Format"。
     def _post(self, payload: list, timeout: float) -> dict:
         body = packb(payload)
         req = urllib.request.Request(
@@ -269,9 +231,9 @@ class MsfRpc:
             headers={"Content-Type": "binary/message-pack", "Accept": "binary/message-pack"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - 固定内网地址
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 raw = resp.read()
-        except urllib.error.HTTPError as e:  # pragma: no cover - 只在服务异常时
+        except urllib.error.HTTPError as e:
             detail = ""
             try:
                 raw = e.read()
@@ -290,7 +252,6 @@ class MsfRpc:
             return {"result": "success", "data": data}
         return data
 
-    # -- 会话级 ----------------------------------------------------------
     def login(self) -> str:
         resp = self._post(
             ["auth.login", self.username, self.password],
@@ -306,11 +267,11 @@ class MsfRpc:
 
     def call(self, method: str, *params: Any, timeout: float | None = None,
              raw: bool = False) -> dict:
-        """raw=True 仅供 console.write / session.*_write：它们必须带结尾换行，不能走注入过滤。"""
+
         if not self.token:
             self.login()
         if raw:
-            # 仍禁 NUL/回车，只放行结尾的单个换行（等价于"执行这一行"语义）。
+
             clean_params = [
                 (p.replace("\x00", "").replace("\r", "") if isinstance(p, str) else p)
                 for p in params
@@ -326,12 +287,11 @@ class MsfRpc:
         if resp.get("result") == "success" or (
             "result" not in resp and "error" not in resp and "error_string" not in resp
         ):
-            # 注意：msfrpcd 大多数方法成功时只返回数据本身（不带 result 字段），
-            # 只有 auth.login 这类会带 result=success；错误一律走 HTTP 500 + error 字段。
+
             return resp
         msg = resp.get("error_message") or resp.get("error") or resp.get("result")
         if msg in ("Invalid token", "invalid token"):
-            # token 过期（msfrpcd 重启）：重登一次再试。
+
             self.token = None
             self.login()
             payload[1] = self.token
@@ -341,7 +301,6 @@ class MsfRpc:
             msg = resp.get("error_message") or resp.get("result")
         raise MsfError(f"{method} 失败：{msg}")
 
-    # -- 便捷封装 --------------------------------------------------------
     def version(self) -> dict:
         return self.call("core.version")
 
@@ -408,7 +367,6 @@ class MsfRpc:
 
     def session_stop(self, sid: int | str) -> dict:
         return self.call("session.stop", str(sid))
-
 
 def dumps_cfg(cfg: dict) -> str:
     return json.dumps(cfg, ensure_ascii=False)

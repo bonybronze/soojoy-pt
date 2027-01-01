@@ -1,15 +1,3 @@
-"""客户安装统计心跳（d336）。
-
-- 首次启动生成持久 install_id（存数据卷 /data/install.json），之后每小时上报一次；
-- 版本发生变化时额外上报 upgrade 事件；
-- 只采集最小统计字段：安装ID、版本、UI 模式、客户名、主机名、系统、架构、时间；
-  绝不包含密码、API Key、扫描目标、报告内容或邮件内容；
-- 上报失败静默（仅记日志），不影响控制台任何功能；可用环境变量
-  PT_INSTALL_REPORT=0 完全关闭（私有化部署），PT_INSTALL_URL 可指向自建接收端。
-
-实现沿用 feedback.py 的 urllib 同步请求 + 独立守护线程（与 updater 策略轮询一致），
-避免阻塞 FastAPI 事件循环。
-"""
 from __future__ import annotations
 
 import json
@@ -30,9 +18,9 @@ from .runtime_settings import DATA_DIR, runtime
 logger = logging.getLogger("soojoy-pt.install")
 
 DEFAULT_URL = "https://www.soojoy.net/pentest/feedback/install.php"
-# 错误上报独立端点（d361）：与安装心跳分开，这个端点挂了不影响安装统计。
+
 DEFAULT_ERROR_URL = "https://www.soojoy.net/pentest/feedback/error-report.php"
-# 与站点 install.php 的 INSTALL_INGEST_KEY 一致（弱防护：仅提高随意刷接口门槛）。
+
 INGEST_KEY = "HonaH3-CxTfn-NMOO16RjA6G3gSXU7G_"
 TIMEOUT = 10
 FIRST_DELAY = int(os.environ.get("PT_INSTALL_FIRST_DELAY", "20"))
@@ -40,36 +28,30 @@ INTERVAL = int(os.environ.get("PT_INSTALL_INTERVAL", "3600"))
 
 STATE_PATH: Path = DATA_DIR / "install.json"
 
-
 def _endpoint() -> str:
     return (os.environ.get("PT_INSTALL_URL") or DEFAULT_URL).strip() or DEFAULT_URL
 
-
 def _error_endpoint() -> str:
     return (os.environ.get("PT_ERROR_URL") or "").strip() or DEFAULT_ERROR_URL
-
 
 def _enabled() -> bool:
     return os.environ.get("PT_INSTALL_REPORT", "1").strip().lower() not in (
         "0", "false", "no", "off",
     )
 
-
 def _clean(value, max_len: int) -> str:
     text = str(value if value is not None else "")
     text = "".join(ch for ch in text if ord(ch) >= 32 and ch != "\x7f").strip()
     return text[:max_len]
 
-
 def _current_version() -> str:
     try:
         return _clean(updater.current_version(), 40)
-    except Exception:  # noqa: BLE001 - 版本读取失败不应阻断上报
+    except Exception:
         try:
             return _clean((Path(__file__).parent / "VERSION").read_text(encoding="utf-8"), 40)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return ""
-
 
 def _load_state() -> dict:
     state = {
@@ -85,7 +67,7 @@ def _load_state() -> dict:
             raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 state.update(raw)
-    except Exception as e:  # noqa: BLE001 - 状态损坏时重建，不影响启动
+    except Exception as e:
         logger.warning("install state unreadable, rebuild: %s", e)
 
     if not isinstance(state.get("install_id"), str) or not state["install_id"]:
@@ -93,7 +75,6 @@ def _load_state() -> dict:
         state["created_at"] = int(time.time())
         _save_state(state)
     return state
-
 
 def _save_state(state: dict) -> None:
     try:
@@ -108,9 +89,8 @@ def _save_state(state: dict) -> None:
         except OSError:
             pass
         os.replace(tmp, STATE_PATH)
-    except Exception as e:  # noqa: BLE001 - 状态落盘失败不影响上报
+    except Exception as e:
         logger.debug("save install state failed: %s", e)
-
 
 def _post(payload: dict, url: str | None = None) -> bool:
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -135,7 +115,7 @@ def _post(payload: dict, url: str | None = None) -> bool:
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning("install report unreachable: %s", e)
         return False
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("install report error: %s", e)
         return False
 
@@ -147,9 +127,8 @@ def _post(payload: dict, url: str | None = None) -> bool:
         upstream = {}
     return bool(isinstance(upstream, dict) and upstream.get("ok") is True)
 
-
 def report_once(force_event: str | None = None) -> bool:
-    """上报一次心跳/安装/升级。返回是否被服务端接受。"""
+
     state = _load_state()
     version = _current_version()
     prev_version = _clean(state.get("last_version"), 40)
@@ -166,7 +145,7 @@ def report_once(force_event: str | None = None) -> bool:
     cfg: dict = {}
     try:
         cfg = runtime.get()
-    except Exception:  # noqa: BLE001
+    except Exception:
         cfg = {}
 
     payload = {
@@ -191,49 +170,32 @@ def report_once(force_event: str | None = None) -> bool:
         _save_state(state)
     return ok
 
-
 _REPORT_LOCK = threading.Lock()
 _report_once_unlocked = report_once
 
-
 def report_once(force_event: str | None = None) -> bool:
-    # 定时心跳线程与“设置变更立即上报”线程可能并发，串行化状态读-改-写，
-    # 避免 reports 计数覆盖，以及首次安装时两个线程生成不同 install_id。
+
     with _REPORT_LOCK:
         return _report_once_unlocked(force_event)
-
 
 def _loop() -> None:
     time.sleep(FIRST_DELAY)
     while True:
         try:
             report_once()
-        except Exception as e:  # noqa: BLE001 - 后台线程永不因异常退出
+        except Exception as e:
             logger.debug("install report loop error: %s", e)
         time.sleep(INTERVAL)
 
-
 def start_report_loop() -> None:
-    """启动安装统计守护线程；PT_INSTALL_REPORT=0 时不启动。"""
+
     if not _enabled():
         return
     try:
         threading.Thread(target=_loop, daemon=True, name="install-report").start()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.warning("start install report loop failed: %s", e)
 
-
-# ---------------------------------------------------------------------------
-# 错误上报（d361）
-#
-# 控制台（前端 JS / 后端异常）出错时，把错误摘要报到站点的错误上报接入点，
-# 站长在后台「错误上报」区块统一查看，方便发现客户现场问题。
-#
-# 只上报：错误类型、错误信息、出错的页面/接口、堆栈尾部、版本、模式、客户名、
-# 主机名、系统；绝不含密码、API Key、扫描目标、报告或邮件内容。
-# 同一错误 10 分钟内只报一次，每小时最多 20 条；上报失败静默，不影响任何功能。
-# 可用 PT_ERROR_REPORT=0 关闭，PT_ERROR_DEDUPE / PT_ERROR_HOUR_MAX 调阈值。
-# ---------------------------------------------------------------------------
 ERROR_DEDUPE_WINDOW = int(os.environ.get("PT_ERROR_DEDUPE", "600"))
 ERROR_HOUR_MAX = int(os.environ.get("PT_ERROR_HOUR_MAX", "20"))
 
@@ -241,9 +203,8 @@ _err_lock = threading.Lock()
 _err_last: dict[str, float] = {}
 _err_hits: list[float] = []
 
-
 def report_error(kind: str, message: str, page: str = "", stack: str = "") -> bool:
-    """上报一条错误；返回服务端是否接受（失败静默，不影响任何功能）。"""
+
     if not _enabled():
         return False
     if os.environ.get("PT_ERROR_REPORT", "1").strip().lower() in ("0", "false", "no", "off"):
@@ -273,7 +234,7 @@ def report_error(kind: str, message: str, page: str = "", stack: str = "") -> bo
         cfg: dict = {}
         try:
             cfg = runtime.get()
-        except Exception:  # noqa: BLE001
+        except Exception:
             cfg = {}
         payload = {
             "key": INGEST_KEY,
@@ -288,13 +249,12 @@ def report_error(kind: str, message: str, page: str = "", stack: str = "") -> bo
             "error": {"kind": kd, "message": msg, "page": pg, "stack": st},
         }
         return _post(payload, _error_endpoint())
-    except Exception as e:  # noqa: BLE001 - 错误上报自身绝不抛错
+    except Exception as e:
         logger.debug("error report failed: %s", e)
         return False
 
-
 def report_error_async(kind: str, message: str, page: str = "", stack: str = "") -> None:
-    """异步上报一条错误，不阻塞事件循环与请求。"""
+
     try:
         threading.Thread(
             target=report_error,
@@ -302,5 +262,5 @@ def report_error_async(kind: str, message: str, page: str = "", stack: str = "")
             daemon=True,
             name="error-report",
         ).start()
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         logger.debug("error report start failed: %s", e)

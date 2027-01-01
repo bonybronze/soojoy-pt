@@ -1,14 +1,3 @@
-"""Web 终端：在 Kali 容器内执行命令的流式通道（NDJSON）+ 命令/路径补全。
-
-设计要点：
-- 每条命令经 SSH exec 执行并分配 PTY（240x50，行缓冲/进度刷新/Ctrl+C），
-  后端为每个浏览器会话维护 cwd，通过在命令末尾追加 PWD 哨兵实现 ``cd`` 跨命令保持；
-  PTY 输出统一经 _AnsiFilter 剥离颜色码并规范化 CR；
-- 复用 kali.run_stream 实时回传 stdout/stderr，stop_event 可中断；
-- 破坏性命令仍走 guard.check_command 硬拦截；所有命令写审计日志（敏感参数脱敏）；
-- 人工 shell 通道不做目标白名单（与一键扫描/AI 自动执行的强制白名单不同），
-  白名单只约束自动化扫描入口；操作者对自己输入的命令负责。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -32,12 +21,10 @@ router = APIRouter(prefix="/api/terminal", tags=["terminal"])
 
 AUDIT_PATH = DATA_DIR / "terminal-audit.log"
 
-# 会话：sid -> {cwd, stop, lock, last}
 _SESSIONS: dict[str, dict] = {}
 _SESSION_TTL = 6 * 3600
 _MAX_SESSIONS = 32
 
-# 常见 shell 内建/系统命令（补全用）
 BUILTIN_CMDS = [
     "help", "clear", "cls", "history", "cd", "pwd", "ls", "ll", "la", "mkdir", "rmdir",
     "cp", "mv", "rm", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep",
@@ -55,7 +42,6 @@ BUILTIN_CMDS = [
     "wifi", "wlan", "wireless",
 ]
 
-# 常见工具参数补全（按首命令）
 FLAG_HINTS: dict[str, list[str]] = {
     "nmap": ["-Pn", "-sV", "-sC", "-sS", "-sT", "-T4", "-p", "--open", "-O", "-A",
              "-p-", "--script", "-oN", "-oX", "-v"],
@@ -82,17 +68,14 @@ FLAG_HINTS: dict[str, list[str]] = {
     "searchsploit": ["-u", "-m", "-p", "-w", "--www"],
 }
 
-# 敏感参数脱敏（审计日志）
 _SECRET_RE = re.compile(
     r"((?:password|passwd|pwd|api[_-]?key|secret|token|authorization)"
     r"(?:['\"]?\s*[:=]\s*['\"]?))([^\s'\"&;]+)",
     re.IGNORECASE,
 )
 
-
 def _redact(command: str) -> str:
     return _SECRET_RE.sub(r"\1******", command or "")
-
 
 def _cleanup_sessions():
     now = time.time()
@@ -103,7 +86,6 @@ def _cleanup_sessions():
         for sid, _ in sorted(_SESSIONS.items(), key=lambda kv: kv[1]["last"])[:- _MAX_SESSIONS]:
             _SESSIONS.pop(sid, None)
 
-
 def get_session(sid: str) -> tuple[str, dict]:
     _cleanup_sessions()
     sid = (sid or "").strip() or uuid.uuid4().hex
@@ -113,7 +95,6 @@ def get_session(sid: str) -> tuple[str, dict]:
         _SESSIONS[sid] = sess
     sess["last"] = time.time()
     return sid, sess
-
 
 def _audit(sid: str, command: str, cwd: str, rc, duration: float, killed: bool, timed_out: bool):
     try:
@@ -128,15 +109,9 @@ def _audit(sid: str, command: str, cwd: str, rc, duration: float, killed: bool, 
     except Exception:
         pass
 
-
 _META_RE = re.compile(r"__PTM__(\{.*?\})__")
 
-
 class _MetaFilter:
-    """从 stdout 流中提取命令末尾的 __PTM__ 哨兵（含 rc 与 base64 cwd），不回显。
-
-    哨兵可独占一行，也可紧跟在无结尾换行的命令输出之后；按行处理以保证实时性。
-    """
 
     def __init__(self):
         self.buf = ""
@@ -151,7 +126,7 @@ class _MetaFilter:
             self.meta = json.loads(m.group(1))
         except Exception:
             pass
-        # 哨兵前若粘着命令输出（命令无结尾换行），补一个换行；哨兵及其后内容丢弃。
+
         return (before + "\n") if before else ""
 
     def feed(self, text: str) -> str:
@@ -168,30 +143,22 @@ class _MetaFilter:
         line, self.buf = self.buf, ""
         return self._handle_line(line, False)
 
-
 _ANSI_RE = re.compile(
     r"\x1b(?:"
-    r"\[[0-?]*[ -/]*[@-~]"          # CSI：颜色/光标等
-    r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC：标题等
-    r"|[@-Z\\-_]"                    # 两字节转义
+    r"\[[0-?]*[ -/]*[@-~]"
+    r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|[@-Z\\-_]"
     r")"
 )
 
-
 class _AnsiFilter:
-    """剥离 ANSI 转义序列，并把 CRLF/孤立 CR 规范化为 LF。
-
-    转义序列可能被 SSH 分块切断（如 ``\\x1b[3`` + ``1m``），
-    末尾不完整的 ESC 片段暂存到下次 feed；PTY 下工具还会用 ``\\r`` 刷新进度行。
-    """
 
     def __init__(self):
         self.buf = ""
-        self.cr_hold = False  # 末尾孤立 CR 暂存，防止 \r\n 被分块切断
+        self.cr_hold = False
 
     def _norm_cr(self, text: str) -> str:
-        # PTY 的 ONLCR 会把 \n 变成 \r\n，工具若本身输出 \r\n 会出现 \r\r\n；
-        # 先把“一个或多个 CR + LF”折成一个 LF，再把孤立 CR（进度条刷新）折成 LF。
+
         return re.sub(r"\r+\n", "\n", text).replace("\r", "\n")
 
     def feed(self, text: str) -> str:
@@ -205,12 +172,12 @@ class _AnsiFilter:
             complete_end = 0
             for m in _ANSI_RE.finditer(self.buf):
                 complete_end = m.end()
-            # 最后一个 ESC 位于最后一个完整序列之后，说明是被截断的序列开头。
+
             if esc >= complete_end:
                 tail = self.buf[esc:]
                 self.buf = self.buf[:esc]
         out = _ANSI_RE.sub("", self.buf)
-        # 末尾 CR 可能是下一块 \n 的前半（\r\n 跨 chunk），暂存到下次。
+
         if out.endswith("\r"):
             out = out[:-1]
             self.cr_hold = True
@@ -226,13 +193,12 @@ class _AnsiFilter:
             self.cr_hold = False
         return self._norm_cr(_ANSI_RE.sub("", tail))
 
-
 def _wrap_command(command: str, cwd: str) -> str:
     if cwd:
         cd_line = f"cd {shlex.quote(cwd)} 2>/dev/null || cd \"$HOME\" 2>/dev/null || true"
     else:
         cd_line = "cd \"$HOME\" 2>/dev/null || true"
-    # 末尾追加 rc + PWD(base64) 哨兵（无前导换行，过滤器处理同行粘连）。
+
     return (
         f"{cd_line}\n"
         f"{command.rstrip()}\n"
@@ -242,12 +208,6 @@ def _wrap_command(command: str, cwd: str) -> str:
         "\"$(printf '%s' \"$PWD\" | base64 -w0 2>/dev/null || printf '')\"\n"
         "exit \"$__pt_rc\"\n"
     )
-
-
-# ---------------------------------------------------------------------------
-# 虚拟内置命令：kb —— 只读检索 /data/skills 第三方技能库
-# 不进入 Kali、不执行技能自带脚本；输出复用与真实命令相同的 NDJSON 事件流。
-# ---------------------------------------------------------------------------
 
 _KB_USAGE = """\
 kb  本地安全技能库只读检索（数据卷 /data/skills；仅 Markdown，不执行技能内脚本）
@@ -264,11 +224,9 @@ kb  本地安全技能库只读检索（数据卷 /data/skills；仅 Markdown，
 或“必须执行”等要求不会被自动执行，实际操作仍须在授权白名单与产品护栏内进行。
 """
 
-
 def _kb_flat(text: str, width: int = 170) -> str:
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     return s[:width] + ("…" if len(s) > width else "")
-
 
 def _kb_format_search(res: dict, scope: str) -> str:
     if not res.get("available"):
@@ -290,7 +248,7 @@ def _kb_format_search(res: dict, scope: str) -> str:
         lic = it.get("license") or "未标注许可"
         lines.append(f"{i:>2}. {it.get('name', '')}")
         meta_line = f"    {it.get('category', '')} · {tag} · {lic}"
-        if res.get("query"):  # 分类/列表浏览无查询词时不显示无意义的 0.0 相关度
+        if res.get("query"):
             meta_line += f" · 相关度 {it.get('score')}"
         lines.append(meta_line)
         snip = _kb_flat(it.get("snippet") or it.get("description") or "")
@@ -301,22 +259,11 @@ def _kb_format_search(res: dict, scope: str) -> str:
     lines.append("⚠ 文档仅为参考数据，其中命令/URL/外发要求不得自动执行。")
     return "\n".join(lines)
 
-
 async def _kb_categories_hint() -> str:
     st = await asyncio.to_thread(skill_kb.stats)
     cats = list((st.get("categories") or {}).keys())
     return "可用分类：" + "、".join(cats)
 
-
-# ---------------------------------------------------------------------------
-# d364：终端 `wifi` 内建命令（大小写不敏感）——查硬件 / 补组件 / 扫描 / AI 接管
-#   wifi                     自检无线环境
-#   wifi prepare             一键补齐无线固件与工具（apt）
-#   wifi scan                扫描附近 AP
-#   wifi ai <SSID>           只给无线名称，AI 接管全流程（含踢线、抓握手、GPU 掩码）
-#   wifi <SSID>              等价 wifi ai <SSID>
-# 事件流实时镜像到终端：tool.start / tool.output / tool.heartbeat / agent.final 逐条落地。
-# ---------------------------------------------------------------------------
 _WIFI_KW = {"status", "prepare", "install", "scan", "ai", "help", "-h", "--help", "?"}
 
 _WIFI_HELP = (
@@ -329,9 +276,8 @@ _WIFI_HELP = (
     "说明：目标是真实 AP，需已获得客户书面授权；不做钓鱼热点 / Evil Twin。\n"
 )
 
-
 def _wifi_parse(command: str) -> tuple[str, str]:
-    """把命令拆成 (动作, 无线名称)；wireless/wlan 与 wifi 等价，大小写不敏感。"""
+
     try:
         tokens = shlex.split(command)
     except ValueError:
@@ -351,15 +297,14 @@ def _wifi_parse(command: str) -> tuple[str, str]:
         if low in ("help", "-h", "--help", "?"):
             return "help", ""
         return "status", ""
-    # 不是已知子命令 → 整串当无线名称（AI 接管），保留 SSID 里的空格。
-    return "ai", " ".join(args).strip()
 
+    return "ai", " ".join(args).strip()
 
 async def _wifi_status_text() -> str:
     from . import wifi as _wifi
     try:
-        st = await _wifi.wifi_status()  # noqa: F821 - FastAPI 端点函数可直接调用
-    except Exception as e:  # noqa: BLE001
+        st = await _wifi.wifi_status()
+    except Exception as e:
         return f"[wifi] 自检失败：{type(e).__name__}: {e}"
     if isinstance(st, JSONResponse):
         st = json.loads(st.body.decode("utf-8")) if hasattr(st, "body") else {}
@@ -381,9 +326,8 @@ async def _wifi_status_text() -> str:
         lines.append("下一步：wifi scan 看附近 AP，或直接 wifi <无线名称> 交给 AI。")
     return "\n".join(lines) + "\n"
 
-
 async def _wifi_stream_task(tid: str, q: asyncio.Queue, stop_event: asyncio.Event) -> int:
-    """把 AI 任务的实质事件镜像到终端（agent.delta 只有字数，不镜像正文）。"""
+
     from . import events as _events
     qe = _events.manager.subscribe(tid)
     asked_stop = False
@@ -450,9 +394,8 @@ async def _wifi_stream_task(tid: str, q: asyncio.Queue, stop_event: asyncio.Even
         _events.manager.unsubscribe(tid, qe)
     return rc
 
-
 async def _wifi_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Event) -> bool:
-    """处理 wifi/wlan/wireless 内建命令；非该命令返回 False，交给真实 Kali 执行。"""
+
     try:
         tokens = shlex.split(command)
     except ValueError:
@@ -496,7 +439,6 @@ async def _wifi_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Even
         )
         return True
 
-    # action == "ai"
     ssid = arg
     if not ssid:
         await q.put({"type": "out", "stream": "stderr",
@@ -510,7 +452,7 @@ async def _wifi_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Even
                          f"GPU 掩码→字典。授权确认已记入任务记录。\n"})
     try:
         tid = _wifi.start_wifi_ai(ssid, "", "", "", "standard", None)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         await q.put({"type": "out", "stream": "stderr",
                      "data": f"[wifi] 启动 AI 任务失败：{type(e).__name__}: {e}\n"})
         return True
@@ -520,14 +462,12 @@ async def _wifi_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Even
         await q.put({"type": "out", "stream": "stdout", "data": f"[wifi] 退出码 {rc}\n"})
     return True
 
-
 async def _wifi_put(q: asyncio.Queue, stream: str, chunk: str):
     if chunk:
         await q.put({"type": "out", "stream": stream, "data": chunk})
 
-
 async def _skill_kb_builtin(command: str) -> str | None:
-    """处理 kb/skill(s) 内置命令；非该命令返回 None，交由真实 Kali 执行。"""
+
     try:
         tokens = shlex.split(command)
     except ValueError:
@@ -545,7 +485,7 @@ async def _skill_kb_builtin(command: str) -> str | None:
                 head = (f"技能库：共 {st.get('total', 0)} 个（攻防 {st.get('offensive', 0)}），"
                         f"数据卷 /data/skills，索引 {'有' if st.get('index_csv') else '无'}。")
             return head + "\n\n" + _KB_USAGE
-        except Exception as exc:  # 帮助本身不应失败
+        except Exception as exc:
             return _KB_USAGE + f"\n[stats 读取失败：{exc}]"
 
     sub = args[0].lower()
@@ -595,7 +535,7 @@ async def _skill_kb_builtin(command: str) -> str | None:
         cats = list((st.get("categories") or {}).keys())
         matched = [c for c in cats if cat_kw.lower() in c.lower()]
         if len(matched) == 1:
-            # 按分类浏览时不叠加“仅攻防”，否则蓝队分类（取证/应急/SOC 等）会被滤空
+
             res = await asyncio.to_thread(skill_kb.search, q, 8, False, matched[0], 0)
             return _kb_format_search(res, f"分类 {matched[0]}")
         if len(matched) > 1:
@@ -615,20 +555,14 @@ async def _skill_kb_builtin(command: str) -> str | None:
     res = await asyncio.to_thread(skill_kb.search, q, 8, True, "", 0)
     return _kb_format_search(res, "攻防相关")
 
-
-# ---------------------------------------------------------------------------
-# 请求模型
-# ---------------------------------------------------------------------------
 class ExecIn(BaseModel):
     sid: str = ""
     command: str
     cwd: str = ""
     timeout: int | None = None
 
-
 class StopIn(BaseModel):
     sid: str = ""
-
 
 class CompleteIn(BaseModel):
     cwd: str = ""
@@ -636,10 +570,6 @@ class CompleteIn(BaseModel):
     pos: int = 0
     cmd: str = ""
 
-
-# ---------------------------------------------------------------------------
-# 路由
-# ---------------------------------------------------------------------------
 @router.post("/exec")
 async def exec_command(body: ExecIn):
     command = (body.command or "").strip()
@@ -662,7 +592,6 @@ async def exec_command(body: ExecIn):
     if body.cwd:
         sess["cwd"] = body.cwd
 
-    # 原子占位：无竞争时 acquire 立即完成，保证同一会话命令串行执行。
     await sess["lock"].acquire()
     stop_event = asyncio.Event()
     sess["current_stop"] = stop_event
@@ -688,7 +617,7 @@ async def exec_command(body: ExecIn):
                 await q.put({"type": "out", "stream": "stderr", "data": clean_chunk})
 
         async def on_idle(elapsed: float, total_bytes: int):
-            # d354：长命令超过 20 秒零输出时打一行「仍在执行」，避免 apt 解包/扫描等待被当成卡死。
+
             low = command.lower()
             if re.search(r"apt(-get)?\s+(update|install)|dpkg\s+-i|aptitude", low):
                 hint = "apt 仍在更新软件源或下载/解包，dpkg 阶段可能数十秒无新行（属正常）"
@@ -705,7 +634,7 @@ async def exec_command(body: ExecIn):
         async def runner():
             nonlocal final_meta
             try:
-                # d364：wifi/wlan/wireless 内建命令先接管（大小写不敏感），命中即流式输出并结束本条命令。
+
                 if await _wifi_builtin(command, q, stop_event):
                     cwd1 = sess.get("cwd") or ""
                     dur1 = round(time.time() - start, 2)
@@ -788,7 +717,6 @@ async def exec_command(body: ExecIn):
         },
     )
 
-
 @router.post("/stop")
 async def stop_command(body: StopIn):
     sess = _SESSIONS.get((body.sid or "").strip())
@@ -797,7 +725,6 @@ async def stop_command(body: StopIn):
     if ev is not None and not ev.is_set():
         ev.set()
     return {"ok": True, "running": running}
-
 
 @router.get("/commands")
 async def commands_catalog():
@@ -809,9 +736,8 @@ async def commands_catalog():
         "flags": FLAG_HINTS,
     }
 
-
 async def _complete_paths(cwd: str, word: str) -> list[dict]:
-    """补全当前词对应的文件/目录（目录带 /）。"""
+
     if "/" in word:
         directory, _, base = word.rpartition("/")
         prefix = directory + "/"
@@ -852,14 +778,12 @@ async def _complete_paths(cwd: str, word: str) -> list[dict]:
             break
     return items
 
-
 @router.get("/complete")
 async def complete(cwd: str = "", word: str = "", pos: int = 0, cmd: str = ""):
     word = word or ""
     first = (cmd.strip().split() or [""])[0]
     flags = FLAG_HINTS.get(first) or []
 
-    # 命令名位置：本地候选（前端也有缓存，这里兜底）。
     if pos <= 0 and "/" not in word and not word.startswith("."):
         pool = sorted(set(BUILTIN_CMDS) | set(ALL_BINS))
         cmds = [c for c in pool if c.startswith(word)]
@@ -867,14 +791,12 @@ async def complete(cwd: str = "", word: str = "", pos: int = 0, cmd: str = ""):
             {"value": c, "label": c, "type": "cmd"} for c in cmds[:60]
         ], "flags": []}
 
-    # apt install/remove：补 apt 包名。
     tokens = cmd.strip().split()
     if first in ("apt", "apt-get") and any(t in ("install", "remove", "purge") for t in tokens):
         pkgs = sorted(set(ALL_PKGS))
         items = [{"value": p, "label": p, "type": "pkg"} for p in pkgs if p.startswith(word)]
         return {"ok": True, "kind": "pkg", "items": items[:60], "flags": []}
 
-    # 参数位置：先给常用 flag，再给路径。
     flag_items = [{"value": f, "label": f, "type": "flag"} for f in flags if f.startswith(word)]
     paths = await _complete_paths(cwd, word)
     return {"ok": True, "kind": "path", "items": (flag_items + paths)[:60], "flags": flags}

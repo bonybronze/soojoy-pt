@@ -1,17 +1,3 @@
-"""一键自动扫描（MVP，非破坏性）。
-
-用户只输入 URL、选择深度（加入白名单即视为授权，无需勾选），后端按固定 playbook 顺序执行，
-每一步都通过 TaskManager 事件实时推给前端（复用 SSE 终端流）：
-
-  1. 存活与 DNS
-  2. 端口与服务版本（nmap；standard 附加默认 NSE，deep 全端口）
-  3. Web 指纹（响应头 / title / generator / whatweb）
-  4. 漏洞脚本（可选，nmap --script vuln，默认关）或只读漏洞库检索（searchsploit）
-  5. AI 中文报告（未配置 key 时用规则摘要），落盘 Markdown + HTML
-
-边界：不做口令爆破、漏洞利用、拒绝服务、写入或反弹 shell；
-所有目标必须先过白名单，命令经 guard 危险操作拦截，可随时停止。
-"""
 from __future__ import annotations
 
 import html
@@ -23,7 +9,6 @@ from . import agent, config, events, guard, tools
 from .kali import kali
 from .runtime_settings import REPORTS_DIR, runtime
 
-# Web 指纹探测脚本（__HOST__ 占位，避免 f-string 花括号转义）。
 _WEB_SCRIPT = r'''set +e
 HOST=__HOST__
 PORT=__PORT__
@@ -66,7 +51,6 @@ blockquote{border-left:3px solid var(--green);background:rgba(63,208,122,.06);ma
 hr{border:0;border-top:1px solid var(--line);margin:22px 0}
 """
 
-
 def _md_inline(text: str) -> str:
     s = html.escape(text, quote=False)
     s = re.sub(r"`([^`]+)`", lambda m: "<code>" + m.group(1) + "</code>", s)
@@ -82,7 +66,6 @@ def _md_inline(text: str) -> str:
 
     s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link, s)
     return s
-
 
 def _md_to_html(md: str) -> str:
     lines = (md or "").replace("\r\n", "\n").split("\n")
@@ -112,7 +95,7 @@ def _md_to_html(md: str) -> str:
             out.append("<hr>")
             i += 1
             continue
-        # 表格：当前行含 |，下一行为 |---| 分隔行
+
         if ("|" in line and i + 1 < n and "-" in lines[i + 1]
                 and re.match(r"^\s*\|?[\s:\-\|]+\|?\s*$", lines[i + 1])):
             header = [c.strip() for c in line.strip("|").split("|")]
@@ -170,13 +153,11 @@ def _md_to_html(md: str) -> str:
         out.append("<p>" + _md_inline(" ".join(para)) + "</p>")
     return "\n".join(out)
 
-
 def _normalize_url(raw: str) -> str:
     raw = (raw or "").strip()
     if "://" not in raw:
         raw = "http://" + raw
     return raw
-
 
 def _parse_target(url: str) -> tuple[str, str, int | None]:
     p = urlparse(url)
@@ -184,7 +165,6 @@ def _parse_target(url: str) -> tuple[str, str, int | None]:
     port = p.port
     scheme = p.scheme or "http"
     return host, scheme, port
-
 
 def _extract_ports(nmap_text: str) -> list[dict]:
     rows = []
@@ -194,7 +174,6 @@ def _extract_ports(nmap_text: str) -> list[dict]:
             "service": m.group(3), "version": m.group(4).strip(),
         })
     return rows
-
 
 def _fallback_report(host: str, depth: str, ports_text: str, web_text: str, vuln_text: str) -> str:
     ports = _extract_ports(ports_text)
@@ -252,14 +231,11 @@ def _fallback_report(host: str, depth: str, ports_text: str, web_text: str, vuln
     ]
     return "\n".join(lines)
 
-
 async def _step(tid: str, step_id: str, title: str, detail: str = ""):
     events.manager.emit(tid, "scan.step", {"id": step_id, "title": title, "status": "running", "detail": detail})
 
-
 async def _step_done(tid: str, step_id: str, summary: str = ""):
     events.manager.emit(tid, "scan.step", {"id": step_id, "status": "done", "summary": summary})
-
 
 async def run_quick_scan(tid: str, url: str, depth: str = "standard",
                          web_checks: bool = True, vuln_scripts: bool = False,
@@ -302,7 +278,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         return False
 
     try:
-        # 1) 存活 / DNS
+
         await _step(tid, "alive", "主机存活与 DNS 解析")
         cmd = (
             f"echo '== DNS =='; getent hosts {host_q} || true; "
@@ -315,7 +291,6 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
-        # 2) 端口与服务
         await _step(tid, "ports", "端口与服务版本扫描（nmap）", f"深度：{depth}")
         if depth == "quick":
             nmap_cmd = f"nmap -Pn -T4 --open -sV --top-ports 100 {host_q}"
@@ -333,7 +308,6 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
-        # 3) Web 指纹
         if web_checks:
             await _step(tid, "web", "Web 服务指纹识别")
 
@@ -354,13 +328,12 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
             if await stopped():
                 return
 
-        # 4) 漏洞脚本 / 只读检索
         await _step(tid, "vuln", "漏洞检测与检索")
         if vuln_scripts and depth != "quick":
             vuln_cmd = f"nmap -Pn -T4 --script vuln --top-ports 1000 {host_q}"
             vuln_text = await tools._exec_shell(tid, vuln_cmd, timeout=900, ensure=True)
         else:
-            # 只读漏洞库检索：仅当 searchsploit 已安装，避免本轮下载大体积 exploitdb。
+
             try:
                 has_ss = await kali.is_installed("searchsploit")
             except Exception:
@@ -387,7 +360,6 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
         if await stopped():
             return
 
-        # 5) 汇总报告
         await _step(tid, "report", "生成中文报告")
         report_md = None
         if ai_summary:
@@ -412,7 +384,7 @@ async def run_quick_scan(tid: str, url: str, depth: str = "standard",
 
         ports = _extract_ports(ports_text)
         summary = f"扫描完成：{host}，{len(ports)} 个开放端口，报告已生成。"
-        # 先把最后一个步骤标记完成，再发终态，避免前端步骤条停在 running。
+
         await _step_done(tid, "report", "报告已生成")
         mgr.emit(tid, "report.ready", {
             "id": tid, "host": host, "depth": depth,

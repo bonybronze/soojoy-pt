@@ -1,15 +1,3 @@
-"""目标噪声治理（d358）：按 host 限速 + 429/503 退避 + 短时 GET 缓存。
-
-为什么需要：客户的系统在生产环境跑测试，最怕被自己的扫描打挂或触发 WAF 封禁。
-这里给所有「主动打目标」的入口一个统一节流器：
-
-- 档位：quiet(2r/s, burst 4, 并发 1) / balanced(5r/s, burst 10, 并发 2) / aggressive(20r/s, burst 40, 并发 4)；
-- 令牌桶按 host 独立计数，取不到令牌就等，不做突发穿透；
-- 429/503 自动退避（尊重 Retry-After，上限 60s），退避期内同 host 请求排队；
-- 只对 GET/HEAD 做短缓存（quiet 60s / balanced 30s / aggressive 10s），写请求从不缓存。
-
-开关：NOISE_PROFILE=off 完全关闭节流（默认 balanced）。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -31,15 +19,12 @@ PROFILES = {
 _URL_HOST_RE = re.compile(r"https?://([^/\s:'\"<>]+)", re.I)
 _IP_RE = re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3})\b")
 
-
 def profile_name() -> str:
     v = (getattr(config.settings, "noise_profile", "balanced") or "balanced").strip().lower()
     return v if v in PROFILES else "balanced"
 
-
 def config_of() -> dict | None:
     return PROFILES.get(profile_name())
-
 
 class _Bucket:
     __slots__ = ("tokens", "last", "block_until", "inflight")
@@ -49,7 +34,6 @@ class _Bucket:
         self.last = time.monotonic()
         self.block_until = 0.0
         self.inflight = 0
-
 
 class Limiter:
     def __init__(self):
@@ -73,7 +57,7 @@ class Limiter:
         return b
 
     async def acquire(self, host: str, weight: float = 1.0) -> None:
-        """按 host 取令牌；取不到就等。关闭档位时立即返回。"""
+
         cfg = self._cfg()
         if cfg is None or not host:
             return
@@ -97,7 +81,7 @@ class Limiter:
             await asyncio.sleep(max(0.02, min(need, 2.0)))
 
     def note(self, host: str, status: int, retry_after: str | None = None) -> float:
-        """记录一次响应；429/503 时给该 host 加退避，返回退避秒数。"""
+
         cfg = self._cfg()
         if cfg is None or not host:
             return 0.0
@@ -136,7 +120,7 @@ class Limiter:
 
     async def http_get(self, url: str, headers: dict | None = None,
                        timeout: int = 30, use_cache: bool = True) -> dict:
-        """统一出口的 HTTP GET：限速 → 请求 → 退避 → 短缓存。返回 {status, text, host, cached}。"""
+
         host = host_of(url)
         key = f"GET {url}"
         if use_cache:
@@ -174,18 +158,15 @@ class Limiter:
                     }
             except urllib.error.HTTPError as e:
                 return {"status": e.code, "text": "", "retry_after": e.headers.get("Retry-After") if e.headers else None, "host": host}
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 return {"status": 0, "text": "", "error": f"{type(e).__name__}: {e}", "host": host}
 
         return await asyncio.to_thread(_do)
 
-
 _LIMITER = Limiter()
-
 
 def limiter() -> Limiter:
     return _LIMITER
-
 
 def host_of(url: str) -> str:
     m = _URL_HOST_RE.search(url or "")
@@ -193,9 +174,8 @@ def host_of(url: str) -> str:
         return m.group(1)
     return ""
 
-
 def hosts_in_text(text: str, limit: int = 3) -> list[str]:
-    """从命令/参数里抽目标 host（URL 优先，其次裸 IP/CIDR 前缀）。"""
+
     out: list[str] = []
     for h in _URL_HOST_RE.findall(text or ""):
         if h not in out:
@@ -207,12 +187,10 @@ def hosts_in_text(text: str, limit: int = 3) -> list[str]:
             break
     return out[:limit]
 
-
 async def pace_text(text: str, weight: float = 1.0) -> None:
-    """命令/参数级的节流：对其中出现的每个目标 host 取一次令牌。"""
+
     for host in hosts_in_text(text):
         await _LIMITER.acquire(host, weight)
-
 
 def status_line() -> str:
     cfg = config_of()

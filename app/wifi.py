@@ -1,12 +1,3 @@
-"""WiFi 审计模块：无线网卡自检 + 附近 AP 扫描（检测类，只读）。
-
-设计口径（与内网横向/代理等模块一致）：
-- 所有命令都在 Kali 侧执行（KaliClient.run_simple），不加代理包装（本地无线操作与出口 IP 无关）。
-- 容器 / 云主机 / NAS 通常没有无线网卡，这里如实报「无无线接口」并给出宿主机映射网卡的做法，
-  不做假数据；扫描不到就明说原因，不让用户误以为工具坏了。
-- 抓包（airodump-ng / hcxdumptool）与 WPA 字典爆破（aircrack-ng）属于长任务，
-  由前端把命令送进终端实时执行，便于看输出、随时中断；本模块只负责检测与扫描。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -29,14 +20,13 @@ _STATUS_CMD = (
     'echo "==MON=="; (iw list 2>/dev/null | grep -E "^[[:space:]]*\\*[[:space:]]*monitor" | wc -l); '
     'echo "==TOOLS=="; for t in iw nmcli aircrack-ng airodump-ng airmon-ng hcxdumptool reaver wifite hashcat lsusb; '
     'do printf "%s=%s\\n" "$t" "$(command -v $t 2>/dev/null || echo -)"; done; '
-    # USB 总线可见性：直通成功才有 /dev/bus/usb/00x/00y，容器里能看到 USB 无线网卡（lsusb 有输出）
+
     'echo "==USBBUS=="; if [ -d /dev/bus/usb ]; then ls /dev/bus/usb/*/* 2>/dev/null | wc -l; else echo "none"; fi; '
     'echo "==USBDEV=="; (lsusb 2>/dev/null | grep -ciE "wireless|802\\.11|wlan|wi-?fi|atheros|ralink|realtek|mediatek|rtl8|mt7" || echo 0); '
-    # 固件与内核模块：有网卡但 modprobe 失败时，多半是固件没装
+
     'echo "==FW=="; if [ -d /lib/firmware ] && [ -n "$(ls -A /lib/firmware 2>/dev/null)" ]; then echo "yes"; else echo "no"; fi; '
     'echo "==KVER=="; uname -r'
 )
-
 
 def _unavailable(reason: str, ifaces=None) -> dict:
     return {
@@ -47,9 +37,8 @@ def _unavailable(reason: str, ifaces=None) -> dict:
         "error": reason,
     }
 
-
 def _split_nmcli(line: str) -> list[str]:
-    """nmcli -t 用反斜杠转义冒号（BSSID 里全是冒号），按未转义的冒号切分。"""
+
     out: list[str] = []
     buf: list[str] = []
     esc = False
@@ -66,7 +55,6 @@ def _split_nmcli(line: str) -> list[str]:
             buf.append(ch)
     out.append("".join(buf))
     return out
-
 
 def _parse_nmcli(text: str) -> list[dict]:
     items: list[dict] = []
@@ -94,9 +82,8 @@ def _parse_nmcli(text: str) -> list[dict]:
     items.sort(key=lambda x: x["signal"], reverse=True)
     return items
 
-
 def _parse_iw_scan(text: str) -> list[dict]:
-    """解析 `iw dev <iface> scan`：按 BSS 分块取 channel / signal / SSID / 加密。"""
+
     items: list[dict] = []
     cur: dict | None = None
     for raw in (text or "").splitlines():
@@ -135,13 +122,12 @@ def _parse_iw_scan(text: str) -> list[dict]:
     items.sort(key=lambda x: x["signal"], reverse=True)
     return items
 
-
 @router.get("/status")
 async def wifi_status():
-    """无线网卡 / monitor 能力 / 工具链自检。"""
+
     try:
         out = await kali.run_simple(_STATUS_CMD, timeout=25, _wrap=False)
-    except Exception as e:  # noqa: BLE001 - 对外只给一句人话
+    except Exception as e:
         return JSONResponse(
             {"ok": False, "ifaces": [], "tools": {}, "error": "Kali 侧执行失败：" + str(e)[:120]},
             status_code=502,
@@ -186,7 +172,6 @@ async def wifi_status():
     fw = info.get("fw", "no") == "yes"
     has_aircrack = tools.get("aircrack-ng", False)
 
-    # 分档诊断：把「找不到网卡」拆成能直接动手的四种情况，不再一句「没有无线网卡」了事。
     if ifaces:
         hint = f"无线接口就绪：{', '.join(ifaces)}" + ("" if monitor else "（该网卡不支持 monitor 模式，抓包/踢线会失败）")
         diag = "ready"
@@ -228,10 +213,9 @@ async def wifi_status():
         "note": hint,
     }
 
-
 @router.get("/scan")
 async def wifi_scan(iface: str = ""):
-    """扫描附近 AP：优先 nmcli，其次 iw dev <iface> scan。"""
+
     iface = (iface or "").strip()
     if iface and not IFACE_RE.match(iface):
         return JSONResponse({"ok": False, "items": [], "error": "接口名不合法"}, status_code=400)
@@ -243,7 +227,7 @@ async def wifi_scan(iface: str = ""):
 
     try:
         out = await kali.run_simple(cmd, timeout=40, _wrap=False)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return JSONResponse(
             {"ok": False, "items": [], "count": 0, "error": "扫描失败：" + str(e)[:120]},
             status_code=502,
@@ -270,15 +254,10 @@ async def wifi_scan(iface: str = ""):
 
     return {"ok": True, "items": items, "count": len(items), "source": source, "iface": iface}
 
-
-# ---------------------------------------------------------------------------
-# GPU / hashcat 能力探测（“不用字典”走掩码爆破，先如实告诉用户有没有 GPU）
-# ---------------------------------------------------------------------------
 _GPU_CMD = (
     'hashcat -I 2>&1 | grep -E "Type\\.+|Name\\.+|Vendor\\.+" ; '
     'echo "==PCI=="; (lspci 2>/dev/null | grep -iE "vga|3d|display" || echo -)'
 )
-
 
 def _parse_hashcat_devices(text: str) -> tuple[list[dict], bool]:
     devices: list[dict] = []
@@ -305,13 +284,12 @@ def _parse_hashcat_devices(text: str) -> tuple[list[dict], bool]:
         devices.append(cur)
     return devices, any(d.get("type") == "GPU" for d in devices)
 
-
 @router.get("/gpu")
 async def wifi_gpu():
-    """hashcat 可用算力：GPU 有就走 GPU，没有就如实说只有 CPU（PoCL 软 OpenCL）。"""
+
     try:
         out = await kali.run_simple(_GPU_CMD, timeout=60, _wrap=False)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return JSONResponse({"ok": False, "error": "算力探测失败：" + str(e)[:120]}, status_code=502)
 
     head, _, pci_part = (out or "").partition("==PCI==")
@@ -326,10 +304,6 @@ async def wifi_gpu():
     )
     return {"ok": True, "has_gpu": has_gpu, "devices": devices, "gpu_names": gpu_names, "pci": pci[:6], "note": note}
 
-
-# ---------------------------------------------------------------------------
-# AI 接管：只给无线名称，剩下交给 agent（扫 → 抓 + 踢线 → 转 22000 → hashcat 掩码）
-# ---------------------------------------------------------------------------
 class WifiAiIn(BaseModel):
     ssid: str = ""
     bssid: str = ""
@@ -339,18 +313,15 @@ class WifiAiIn(BaseModel):
     turns: int | None = None
     authorized: bool = False
 
-
 _BSSID_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 
 _BG_TASKS: set[asyncio.Task] = set()
-
 
 def _spawn(coro) -> asyncio.Task:
     task = asyncio.create_task(coro)
     _BG_TASKS.add(task)
     task.add_done_callback(_BG_TASKS.discard)
     return task
-
 
 def build_ai_prompt(ssid: str, bssid: str, chan: str, iface: str) -> str:
     bssid_txt = bssid or "未知（自己扫）"
@@ -409,7 +380,6 @@ def build_ai_prompt(ssid: str, bssid: str, chan: str, iface: str) -> str:
         "所有命令走 run_shell；不写入任何未被要求的外部地址。"
     )
 
-
 def start_wifi_ai(
     ssid: str,
     bssid: str = "",
@@ -418,7 +388,7 @@ def start_wifi_ai(
     tier: str = "standard",
     turns: int | None = None,
 ) -> str:
-    """建 WiFi 专项任务并起 agent，返回 task_id。HTTP 端点与终端 `wifi` 命令共用。"""
+
     prompt = build_ai_prompt(ssid, bssid, chan, iface)
     t = (tier or "standard").strip().lower()
     if t not in ("quick", "standard", "deep"):
@@ -433,13 +403,9 @@ def start_wifi_ai(
     _spawn(agent.run_agent(tid, target, prompt, skill_ids=[], preset="wifi", tier=t, turns=turns))
     return tid
 
-
 @router.get("/prepare")
 def wifi_prepare():
-    """一键补齐无线组件（固件 + hashcat + hcxtools + usbutils）。
 
-    返回一段终端命令而不是后台静默 apt：客户/我们自己能看到安装过程，装不上也看得见原因。
-    """
     return {
         "ok": True,
         "command": (
@@ -451,10 +417,9 @@ def wifi_prepare():
         "note": "装完点「重新检测」；固件与 hashcat 都在 Kali 侧，装一次即可常驻。",
     }
 
-
 @router.post("/ai")
 async def wifi_ai(body: WifiAiIn):
-    """客户只给无线名称，agent 接管剩下全流程（含自动踢线、GPU 掩码爆破）。"""
+
     ssid = (body.ssid or "").strip()
     if not ssid:
         return JSONResponse({"ok": False, "error": "请先填无线名称（SSID）"}, status_code=400)
@@ -473,7 +438,6 @@ async def wifi_ai(body: WifiAiIn):
     if iface and not IFACE_RE.match(iface):
         return JSONResponse({"ok": False, "error": "接口名不合法"}, status_code=400)
 
-    # 无线目标不是 IP/域名，白名单表达不了；改为要求显式确认授权，并把确认写进任务记录（可审计）。
     if not body.authorized:
         return JSONResponse(
             {"ok": False, "error": "无线审计需要先确认：已有客户对该无线网络的书面授权"},
@@ -486,18 +450,13 @@ async def wifi_ai(body: WifiAiIn):
             tier = "standard"
         turns = body.turns if body.turns and body.turns > 0 else None
         tid = start_wifi_ai(ssid, bssid, chan, iface, tier, turns)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return JSONResponse({"ok": False, "error": "启动 WiFi 专项任务失败：" + str(e)[:120]}, status_code=500)
     return {"ok": True, "task_id": tid, "tier": tier}
 
-
-# ---------------------------------------------------------------------------
-# 分阶段离线破解（字典 → 数字/手机号/拼音掩码，命中即停）+ 字典从加速源拉取
-# ---------------------------------------------------------------------------
 _PATH_RE = re.compile(r"^/[A-Za-z0-9_./-]{1,180}$")
 
 _CRACK_TMPL = r"""#!/bin/bash
-# SOOJOY.AI WiFi 握手离线破解：先 GPU 掩码（含 ! @ # !@# 后缀），掩码不中再跑 rockyou 字典
 set -u
 D=/data/wifi
 H="@@HASH@@"
@@ -515,9 +474,6 @@ report(){ echo; echo "===== 已命中口令 ====="; hashcat -m 22000 "$H" --show
 [ -s "$H" ] || { echo "[!] 缺少 $H —— 先点「先转 22000 格式」"; exit 1; }
 echo "[i] 握手文件：$H"; echo "[i] 每阶段上限 ${RT} 秒"; echo "[i] 顺序：先 GPU 掩码（带 ! @ # !@# 后缀），掩码不中再跑 rockyou"
 if hashcat -I 2>/dev/null | grep -qE "Type\.+: *GPU"; then echo "[i] 已检测到 GPU，掩码阶段走显卡"; else echo "[i] 未检测到 GPU，本次按 CPU（PoCL）速率运行，掩码阶段会明显偏慢"; fi
-# ============ 第一阶段：GPU 掩码（纯算力，不吃字典） ============
-# 8 位纯数字是家用/宽带默认口令主力；! @ # !@# 是加一个/三个特殊字符最常见的收尾方式，
-# 后缀只多一个字面量，成本与基础掩码相同，所以每个基础形态都带四种后缀各跑一遍。
 mask "纯数字 6 位"               "?d?d?d?d?d?d"
 mask "纯数字 8 位"               "?d?d?d?d?d?d?d?d"
 mask "纯数字 6 位 + !"            "?d?d?d?d?d?d!"
@@ -538,7 +494,6 @@ mask "首字母大写 + 5 小写 + 2 数字 + !" "?u?l?l?l?l?l?d?d!"
 mask "纯数字 7 位"                "?d?d?d?d?d?d?d"
 mask "纯数字 7 位 + !"            "?d?d?d?d?d?d?d!"
 mask "纯数字 9 位"                "?d?d?d?d?d?d?d?d?d"
-# ============ 第二阶段：rockyou 字典（掩码没中才跑） ============
 for f in @@DICTS@@; do
   [ -s "$f" ] || { echo "[i] 跳过缺失字典：$f（可在「字典」卡里拉取 rockyou）"; continue; }
   [ -f "$ONERULE" ] && word "$(basename "$f") + OneRule 规则" "$f" "$ONERULE"
@@ -557,7 +512,6 @@ DEFAULT_DICTS = [
     "/data/wifi/wordlists/rockyou.txt",
 ]
 
-
 def build_crack_script(hashfile: str, dicts: list[str], runtime: int = 900) -> str:
     quoted = " ".join('"%s"' % d for d in dicts) if dicts else '""'
     return (
@@ -567,16 +521,14 @@ def build_crack_script(hashfile: str, dicts: list[str], runtime: int = 900) -> s
         .replace("@@DICTS@@", quoted)
     )
 
-
 class CrackIn(BaseModel):
     hashfile: str = "/data/wifi/wifi.22000"
     dicts: list[str] = []
     runtime: int = 900
 
-
 @router.post("/crack")
 async def wifi_crack(body: CrackIn):
-    """把分阶段破解脚本写到 Kali 侧，返回一条单行命令交给终端流式执行。"""
+
     hashfile = (body.hashfile or "").strip() or "/data/wifi/wifi.22000"
     if not _PATH_RE.match(hashfile):
         return JSONResponse({"ok": False, "error": "握手 hash 路径不合法"}, status_code=400)
@@ -602,22 +554,20 @@ async def wifi_crack(body: CrackIn):
     )
     try:
         out = await kali.run_simple(writer, timeout=40, _wrap=False)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return JSONResponse({"ok": False, "error": "脚本下发失败：" + str(e)[:120]}, status_code=502)
     if "[i] 脚本就绪" not in (out or ""):
         return JSONResponse({"ok": False, "error": "脚本写入/语法校验失败：" + (out or "")[-200:]}, status_code=500)
 
     return {"ok": True, "cmd": "bash /data/wifi/crack.sh", "script": script, "runtime": runtime, "dicts": dicts}
 
-
 class DictPullIn(BaseModel):
     name: str = ""
     base: str = "https://www.soojoy.net/pentest/dict/"
 
-
 @router.post("/dict")
 async def wifi_dict_pull(body: DictPullIn):
-    """把字典拉取 + 解压命令拼好（真正下载走终端，进度可见）。"""
+
     name = (body.name or "").strip()
     if not re.match(r"^[A-Za-z0-9_.-]{1,64}$", name):
         return JSONResponse({"ok": False, "error": "字典文件名只能字母数字 _ - ."}, status_code=400)

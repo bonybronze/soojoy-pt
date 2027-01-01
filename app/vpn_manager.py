@@ -1,25 +1,3 @@
-"""VPN 虚拟专网：客户自行配置 WireGuard / OpenVPN（d348）。
-
-定位
-----
-HTTP/SOCKS 代理只能转发 TCP；nmap 的 SYN/ICMP/UDP 等原始包、ping 无法经代理。
-VPN 在 **Kali 执行容器**内建立三层隧道后，扫描工具的全部 IP 流量（含原始包，
-取决于 VPN 提供商是否放行）都从 VPN 节点出口，是“真正全局 + 隐藏真实 IP”的口子。
-
-部署前提（当前 docker-compose 的 kali 已具备 NET_ADMIN/NET_RAW，但默认未映射
-``/dev/net/tun``）：
-- kali 服务需要 ``devices: - /dev/net/tun`` 与 ``cap_add: NET_ADMIN``；
-- 客户端 ``wireguard`` / ``openvpn`` 可由本模块 apt 安装，并写入
-  ``kali-packages.list``，容器重建后由 entrypoint 自动重装。
-
-架构边界
---------
-隧道建立在 kali 容器，主要接管 Kali 扫描/工具流量；orchestrator 自身的 AI/在线
-接口出网仍由 ``proxy_manager`` 的环境变量控制。若要让 orch 也走 VPN，需要把 orch
-默认路由指向 kali，或新增独立 egress 网关容器（后续增强，需同步客户部署包）。
-
-配置与密钥保存在数据卷 ``/data/vpn/``（权限 600），不上传、不内置任何服务商。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -49,15 +27,14 @@ OVPN_LOG = VPN_DIR / "openvpn.log"
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
 DEFAULT_META: dict[str, Any] = {
-    "type": "wireguard",      # wireguard | openvpn
+    "type": "wireguard",
     "auto_connect": False,
     "username": "",
-    # 连接后让 orch（AI/在线接口）经 Kali 上的 squid 转发代理走 VPN（仅 TCP/HTTP(S)）。
+
     "egress_orch": False,
     "egress_port": 3128,
     "updated_at": 0.0,
 }
-
 
 def _valid_ip(s: str) -> bool:
     try:
@@ -66,12 +43,10 @@ def _valid_ip(s: str) -> bool:
     except ValueError:
         return False
 
-
 def _safe_err(e: Any) -> str:
     msg = f"{type(e).__name__}: {e}"
     msg = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@", r"\1***:***@", msg)
     return msg[:400]
-
 
 class VpnManager:
     def __init__(self) -> None:
@@ -80,17 +55,16 @@ class VpnManager:
         self._meta: dict[str, Any] = json.loads(json.dumps(DEFAULT_META))
         self._detect_cache: dict[str, Any] = {}
         self._detect_ts = 0.0
-        self._active = False          # 同步可读的活跃标志（供 proxy_manager.wrap_command）
+        self._active = False
         self._active_ts = 0.0
         self._exit_ip = ""
         self._logs: list[str] = []
-        self._phase = "idle"          # idle | connecting | connected | error
+        self._phase = "idle"
         self._reason = ""
         self._egress: dict[str, Any] = {"running": False, "enabled": False, "url": "",
                                         "exit_ip": "", "bind_ip": "", "error": ""}
         self._load()
 
-    # ---------------- 元数据 ----------------
     def _load(self) -> None:
         try:
             if META_PATH.exists():
@@ -115,7 +89,7 @@ class VpnManager:
             return json.loads(json.dumps(self._meta))
 
     def is_kali_vpn_active(self) -> bool:
-        """同步接口：proxy_manager 包装 kali 命令时判断是否应跳过代理。"""
+
         return bool(self._active)
 
     def public_config(self) -> dict[str, Any]:
@@ -126,7 +100,7 @@ class VpnManager:
         return m
 
     def reveal(self) -> dict[str, Any]:
-        """登录后读取完整配置（客户本人查看/编辑）。"""
+
         m = self.public_config()
         return {
             "type": m.get("type", "wireguard"),
@@ -189,7 +163,6 @@ class VpnManager:
         self._logs.append(f"[vpn] 配置已保存（{typ}）")
         return {"ok": True, "status": await self.status()}
 
-    # ---------------- 环境检测 ----------------
     async def detect(self, force: bool = False) -> dict[str, Any]:
         now = time.time()
         if not force and self._detect_cache and now - self._detect_ts < 60:
@@ -279,7 +252,6 @@ class VpnManager:
         except Exception as e:
             return "检测失败：" + _safe_err(e)
 
-    # ---------------- 安装客户端 ----------------
     async def install(self) -> dict[str, Any]:
         from .kali import kali, MIRROR_SH
 
@@ -291,7 +263,7 @@ class VpnManager:
                 "&& DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard openvpn",
                 timeout=480, _wrap=False,
             )
-            # 写入持久化包清单，kali 容器重建后 entrypoint 自动重装。
+
             try:
                 existing: set[str] = set()
                 if PKG_LIST_PATH.exists():
@@ -313,7 +285,6 @@ class VpnManager:
             self._reason = "安装失败：" + _safe_err(e)
             return {"ok": False, "error": self._reason, "status": await self.status()}
 
-    # ---------------- 连接 / 断开 ----------------
     async def connect(self) -> dict[str, Any]:
         async with self._lock:
             typ = self.meta().get("type", "wireguard")
@@ -391,7 +362,7 @@ class VpnManager:
 
     async def disconnect(self) -> dict[str, Any]:
         async with self._lock:
-            # 先把 orch 流量从 VPN 转发代理切回，再拆隧道，避免指向已失效的代理。
+
             await self._stop_egress()
             typ = self.meta().get("type", "wireguard")
             from .kali import kali
@@ -413,7 +384,6 @@ class VpnManager:
             self._exit_ip = ""
             return {"ok": True, "status": await self.status()}
 
-    # ---------------- 控制台 egress（orch 经 Kali 转发代理走 VPN） ----------------
     def _egress_port(self) -> int:
         try:
             return max(1024, min(65535, int(self._meta.get("egress_port") or 3128)))
@@ -424,7 +394,7 @@ class VpnManager:
         return VPN_DIR / "squid-egress.conf"
 
     async def _ensure_squid(self) -> bool:
-        """按需在 Kali 安装 squid（可选 egress 依赖）；不写入持久化包清单，重建后按需重装。"""
+
         from .kali import kali, MIRROR_SH
         try:
             chk = await kali.run_simple(
@@ -465,7 +435,7 @@ class VpnManager:
             "# soojoy-pt 自动生成：VPN egress 转发代理（d348），仅允许 docker 内网。",
             f"http_port 0.0.0.0:{port}",
             "cache deny all",
-            # pid 放 Kali 本地 tmpfs（共享卷 /data 上的 pid 可能因降权/同步缺失，导致 -k shutdown 失败）
+
             "pid_filename /run/squid-egress.pid",
             "access_log none",
             f"cache_log {VPN_DIR}/squid-cache.log",
@@ -481,7 +451,7 @@ class VpnManager:
             "request_header_access X-Cache deny all",
         ]
         if bind_ip:
-            # 强制出站源 IP 为 VPN 接口地址，确保转发流量进入隧道。
+
             lines.append(f"tcp_outgoing_address {bind_ip}")
         self._squid_conf_path().write_text("\n".join(lines) + "\n", encoding="utf-8")
         try:
@@ -510,8 +480,7 @@ class VpnManager:
             )
             if "FATAL" in (parse or ""):
                 raise RuntimeError("squid 配置校验失败：" + (parse or "")[-300:])
-            # 先优雅关停旧实例，再按精确进程名兜底（pkill -x 只匹配进程名，不会匹配执行命令的 shell；
-            # 切勿用 pkill -f 'squid -f ...'，模式串会命中 SSH 远程 shell 自身而中断启动）。
+
             await kali.run_simple(
                 f"squid -k shutdown -f {conf} 2>/dev/null; sleep 2; "
                 f"pkill -x squid 2>/dev/null; pkill -x squid-1 2>/dev/null; sleep 1; "
@@ -525,7 +494,6 @@ class VpnManager:
                 m = pm_mod._IPV4_RE.search(txt or "")
                 return m.group(0) if m else ""
 
-            # 国内回显源优先（http 3322 最稳），海外源兜底；正则提取，兼容纯文本/JSON/带说明文本。
             local_cmd = (
                 f"curl -s -x http://127.0.0.1:{port} --max-time 8 http://ip.3322.net "
                 f"|| curl -s -x http://127.0.0.1:{port} --max-time 10 https://api.ipify.org || true"
@@ -533,7 +501,7 @@ class VpnManager:
             local = await kali.run_simple(local_cmd, timeout=24, _wrap=False)
             local_ip = _pick_ip((local or "").strip())
             if not _valid_ip(local_ip):
-                # 隧道路由 / DNS 收敛可能需要几秒，重试一次。
+
                 await asyncio.sleep(4)
                 local = await kali.run_simple(local_cmd, timeout=24, _wrap=False)
                 local_ip = _pick_ip((local or "").strip())
@@ -598,7 +566,7 @@ class VpnManager:
         return {"ok": True, "status": await self.status()}
 
     async def status(self) -> dict[str, Any]:
-        # 活跃状态做一次轻量实时探测（内部 5s 缓存）；失败不影响返回。
+
         try:
             active = await self.is_active()
         except Exception:
@@ -627,58 +595,46 @@ class VpnManager:
         except Exception:
             pass
 
-
 vpn_manager = VpnManager()
 
-
 async def auto_connect_if_enabled() -> None:
-    """模块级异步包装，供 main.py startup 用 create_task 调用。"""
+
     await vpn_manager.auto_connect_if_enabled()
 
-
 def is_kali_vpn_active() -> bool:
-    """模块级同步包装，供 proxy_manager 包装 kali 命令时判断 VPN 是否接管。"""
+
     return vpn_manager.is_kali_vpn_active()
 
-
 router = APIRouter(prefix="/api/vpn", tags=["vpn"])
-
 
 @router.get("/status")
 async def vpn_status():
     return await vpn_manager.status()
 
-
 @router.get("/config")
 async def vpn_config():
     return {"ok": True, "config": vpn_manager.reveal()}
-
 
 @router.put("/config")
 async def vpn_save(body: dict = Body(default={})):
     return await vpn_manager.save_config(body or {})
 
-
 @router.post("/connect")
 async def vpn_connect():
     return await vpn_manager.connect()
-
 
 @router.post("/disconnect")
 async def vpn_disconnect():
     return await vpn_manager.disconnect()
 
-
 @router.post("/install")
 async def vpn_install():
     return await vpn_manager.install()
-
 
 @router.post("/check-exit")
 async def vpn_check_exit():
     ip = await vpn_manager.check_exit()
     return {"ok": bool(_valid_ip(ip)), "exit_ip": ip}
-
 
 @router.post("/egress")
 async def vpn_egress(body: dict = Body(default={})):

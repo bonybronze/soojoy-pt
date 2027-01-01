@@ -1,16 +1,3 @@
-"""反轮询 / 失败循环熔断（d358）。
-
-问题：AI 有时会反复用完全相同的参数调用同一个工具（等一会儿再调一次也还是同一条），
-或者同一条命令连续失败还在重试。表现出来的就是「终端长时间没有新内容/像卡住」，
-同时在烧 token。
-
-规则（对齐 ARTEX 的反轮询与失败循环）：
-- 同一工具 + 同一参数 + 同一响应，连续 N 次（默认 3）→ 判定为原地打转，暂停任务等人工；
-- 同一工具 + 同一参数连续失败 N 次（默认 3）→ 判定为死路，暂停任务等人工。
-
-「暂停」不是静默挂住：立即推送事件 + 生成收尾说明，任务按 interrupted 状态结束，
-用户可以改参数/换思路后继续（继续测试会带着已有记录）。
-"""
 from __future__ import annotations
 
 import hashlib
@@ -27,15 +14,11 @@ _ERR_PREFIX = (
 
 _WS_RE = re.compile(r"\s+")
 
-# 天生的轮询型调用：等会话、看状态、列工具时「同样结果再来一次」是合法动作，
-# 不做「原地打转」判定（连续失败仍然要拦）。msf 等反弹会话最容易撞到这里。
 _POLL_EXEMPT = {"msf_sessions", "msf_status", "list_tools", "stack_status"}
-
 
 def is_enabled() -> bool:
     v = (getattr(config.settings, "loop_guard", "1") or "1").strip().lower()
     return v not in ("0", "false", "off", "no", "")
-
 
 def _signature(name: str, args: dict) -> str:
     try:
@@ -44,19 +27,15 @@ def _signature(name: str, args: dict) -> str:
         payload = str(args)
     return hashlib.sha1(f"{name}|{payload}".encode("utf-8", "ignore")).hexdigest()[:16]
 
-
 def _digest(text: str) -> str:
     norm = _WS_RE.sub(" ", (text or "").strip())[:8000]
     return hashlib.sha1(norm.encode("utf-8", "ignore")).hexdigest()[:16]
-
 
 def is_error(result: str) -> bool:
     head = (result or "").lstrip()[:80]
     return head.startswith(_ERR_PREFIX)
 
-
 class LoopGuard:
-    """单个任务的调用指纹跟踪器（任务内新建，天然隔离）。"""
 
     def __init__(self, repeat: int | None = None, fail_repeat: int | None = None):
         self.repeat = int(repeat or getattr(config.settings, "loop_repeat", 3) or 3)
@@ -64,7 +43,7 @@ class LoopGuard:
         self.state: dict[str, dict] = {}
 
     def track(self, name: str, args: dict, result: str) -> dict | None:
-        """返回 None 表示正常；返回 dict 表示应暂停：{kind, count, name, args}。"""
+
         if not is_enabled():
             return None
         sig = _signature(name, args)
@@ -91,9 +70,8 @@ class LoopGuard:
             return {"kind": "fail", "count": st["fail"], "name": name, "args": args}
         return None
 
-
 def pause_note(info: dict) -> str:
-    """生成暂停说明（写进 agent.final 与报告事件流）。"""
+
     name = info.get("name") or "工具"
     count = info.get("count") or 0
     try:

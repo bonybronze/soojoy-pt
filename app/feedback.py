@@ -1,10 +1,3 @@
-"""用户意见反馈（d31）：把控制台反馈安全转发到站点反馈接口。
-
-- 只做服务端转发，控制台不保存反馈内容；
-- 正文 base64 传输，规避虚拟主机 WAF 对 payload 特征的误拦（服务端仍校验/转义）；
-- 不回传上游内部错误、堆栈或路径，统一中文提示；
-- 可用环境变量 PT_FEEDBACK_URL 覆盖接收地址（测试/私有化部署）。
-"""
 from __future__ import annotations
 
 import base64
@@ -23,10 +16,8 @@ MAX_CONTENT = 2000
 MAX_CONTACT = 100
 KINDS = {"suggest", "bug", "other"}
 
-
 def _endpoint() -> str:
     return (os.environ.get("PT_FEEDBACK_URL") or DEFAULT_URL).strip() or DEFAULT_URL
-
 
 def submit_feedback(
     kind: str,
@@ -35,7 +26,7 @@ def submit_feedback(
     lang: str = "",
     version: str = "",
 ) -> dict:
-    """返回 {"ok": bool, "id"?: str, "error"?: str, "retry_after"?: int}。"""
+
     kind = kind if kind in KINDS else "other"
     content = (content or "").strip()
     contact = (contact or "").strip()
@@ -46,7 +37,7 @@ def submit_feedback(
 
     try:
         content_b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
-    except Exception:  # pragma: no cover - 理论上不会发生
+    except Exception:
         return {"ok": False, "error": "内容编码失败，请重试"}
 
     payload = {
@@ -84,7 +75,7 @@ def submit_feedback(
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         logger.warning("feedback upstream unreachable: %s", e)
         return {"ok": False, "http_status": 502, "error": "反馈服务暂时连不上，请稍后再试"}
-    except Exception as e:  # pragma: no cover - 兜底，不向前端泄露细节
+    except Exception as e:
         logger.warning("feedback submit error: %s", e)
         return {"ok": False, "http_status": 502, "error": "提交失败，请稍后再试"}
 
@@ -98,7 +89,6 @@ def submit_feedback(
     if status == 200 and upstream.get("ok") is True:
         return {"ok": True, "http_status": 200, "id": str(upstream.get("id") or "")}
 
-    # 仅透传上游的中文业务提示（长度受限），不暴露原始报文/路径
     msg = upstream.get("error")
     if not isinstance(msg, str) or not msg:
         msg = "提交失败，请稍后再试" if status >= 500 else "提交内容未通过校验，请检查后重试"

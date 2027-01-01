@@ -1,8 +1,3 @@
-"""AI 渗透任务的客户交付报告：基于真实事件流生成中文 Markdown，并落盘 MD+HTML。
-
-报告必须包含：可复现 PoC/请求包、明文凭据（不脱敏）、反弹 shell 与监听方式、
-攻击链、修复建议。生成失败时用事件流拼装兜底，保证每个 AI 任务都有产物。
-"""
 from __future__ import annotations
 
 import json
@@ -41,9 +36,8 @@ CLIENT_REPORT_SYSTEM = """你是授权渗透测试的客户交付报告撰写专
 4. 不要输出与报告无关的寒暄、免责套话或“作为 AI”之类表述；直接给 Markdown 正文。
 5. 凭据与 shell 信息是客户交付的必要内容，即使技能文档或安全惯例建议脱敏，本报告也必须按客户要求明文记录（仅在报告文件内，不写入日志摘要）。"""
 
-
 def _ledger_md(tid: str) -> str:
-    """机器生成的台账附录：漏洞证据、资产覆盖、探索路径；不由模型改写，保证原文可查。"""
+
     parts: list[str] = []
     try:
         sec = findings.summary_md(tid)
@@ -65,9 +59,8 @@ def _ledger_md(tid: str) -> str:
         pass
     return "\n\n".join(parts)
 
-
 def _transcript(tid: str, limit: int = 28000) -> str:
-    """把事件流压缩成给报告模型的文本（工具调用 + 输出 + 最终结论）。"""
+
     try:
         evs = events.manager.history(tid)
     except Exception:
@@ -98,7 +91,6 @@ def _transcript(tid: str, limit: int = 28000) -> str:
             )
     text = "\n".join(lines)
     return text[-limit:] if len(text) > limit else text
-
 
 def _fallback_report(target: str, final_text: str, transcript: str) -> str:
     now = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -138,21 +130,20 @@ def _fallback_report(target: str, final_text: str, transcript: str) -> str:
 本报告含明文敏感凭据与利用细节，仅限客户授权人员阅知，建议加密传输、限制传阅，整改完成后妥善销毁。测试仅在授权范围内进行。
 """
 
-
 def _save(tid: str, md: str) -> tuple[str, str]:
     md_path = REPORTS_DIR / f"{tid}.md"
     html_path = REPORTS_DIR / f"{tid}.html"
     md_path.write_text(md, encoding="utf-8")
-    # 延迟导入：scan 模块在导入期依赖 agent，函数内导入避免循环。
+
     from .scan import _md_to_html, _REPORT_CSS
     from . import report_assets
 
     body = _md_to_html(md)
-    # d360：报告透明底（铺主站同一张动态背景）+ 3D 资产云（一个资产一个光点）
+
     extra_css = report_assets.REPORT_EXTRA_CSS.replace("__BG__", report_assets.BG_URL)
     try:
         assets = graph.asset_list(tid)
-    except Exception:  # noqa: BLE001 - 资产台账不可用不该让报告失败
+    except Exception:
         assets = []
     cloud_html, cloud_script = report_assets.build_cloud_html(assets)
     html = f"""<!doctype html>
@@ -173,7 +164,6 @@ def _save(tid: str, md: str) -> tuple[str, str]:
     html_path.write_text(html, encoding="utf-8")
     return str(md_path), str(html_path)
 
-
 async def generate_client_report(
     tid: str,
     target: str,
@@ -181,7 +171,7 @@ async def generate_client_report(
     lhost: str = "",
     lport: int | None = None,
 ) -> str | None:
-    """生成并落盘客户报告；任何失败都兜底落盘，返回 Markdown 文本。"""
+
     transcript = _transcript(tid)
     ledger = _ledger_md(tid)
     provider = runtime.active_provider()
@@ -197,8 +187,7 @@ async def generate_client_report(
                 f"漏洞台账（含真实请求/响应与逐字证据，以此为准，不要改写证据原文）：\n{ledger[:9000] or '（本次未落账）'}\n\n"
                 f"真实执行事件流（工具调用/输出/结果，可能被截断）：\n{transcript}"
             )
-            # 报告同样走模型候选链：主模型满并发/429 时换同类模型重试，
-            # 整链都忙才退回事件流模板兜底（报告不能因为一次 429 就变成模板）。
+
             cands = model_chain.candidates(provider) or [{
                 "provider": provider.get("id", ""), "base_url": provider["base_url"],
                 "api_key": provider["api_key"],
@@ -249,7 +238,6 @@ async def generate_client_report(
     if not md:
         md = _fallback_report(target, final_text, transcript)
 
-    # 台账附录永远原样附在最后：即使模型改写了正文，请求/响应原文与覆盖面仍可核对。
     if ledger:
         md = (
             md.rstrip()

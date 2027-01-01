@@ -1,5 +1,5 @@
-/* SOOJOY//PT 前端：左导航多视图 + 配置向导/多AI/白名单 + 一键扫描 SSE + 任务/工具/报告。
-   原生 JS，无构建；视觉 token 与 https://www.soojoy.net/ 对齐。 */
+
+
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +13,7 @@ const VIEW_TITLES = {
   terminal: "终端工作台", dash: "仪表盘", scan: "自动渗透测试", tasks: "任务中心", ask: "AI 助手",
   tools: "Kali 工具库", proxy: "网络代理 / VPN", wifi: "WiFi 审计", reports: "报告中心", followup: "二次渗透", help: "使用说明", settings: "设置", intranet: "内网横向渗透测试", hosts: "维护列表",
   "notify-mail": "邮件通知", "notify-call": "电话通知", update: "系统更新", feedback: "意见反馈",
+  kb: "知识库与 payload",
 };
 
 const state = {
@@ -29,7 +30,6 @@ const state = {
   jobTimer: null,
 };
 
-/* ---------------- 工具函数 ---------------- */
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -65,27 +65,26 @@ async function api(path, opts = {}) {
   const init = { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts };
   const r = await fetch(path, init);
   let data = null;
-  try { data = await r.json(); } catch { /* 非 JSON */ }
+  try { data = await r.json(); } catch {  }
   if (!r.ok) {
     const msg = (data && (data.error || data.detail || data.message)) || ("HTTP " + r.status);
     const e = new Error(msg);
     e.status = r.status; e.data = data;
-    // 会话失效：统一回到登录门（认证接口自身的 401 不重复触发）。
+
     if (r.status === 401 && !/^\/api\/auth\//.test(path) && typeof Lock !== "undefined") {
-      try { Lock.handleExpired(); } catch { /* noop */ }
-      // 登录门 z-index 低于强制遮罩，先让开，重登后由 ForceGate 重新判定。
-      try { if (typeof ForceGate !== "undefined") ForceGate.dismissForAuth(); } catch { /* noop */ }
+      try { Lock.handleExpired(); } catch {  }
+
+      try { if (typeof ForceGate !== "undefined") ForceGate.dismissForAuth(); } catch {  }
     }
-    // 远端强制更新门禁（d332）：后端对非白名单 /api/* 返回 426。
+
     if (r.status === 426 && data && data.force_required && typeof ForceGate !== "undefined") {
-      try { ForceGate.show(data.force || {}); } catch { /* noop */ }
+      try { ForceGate.show(data.force || {}); } catch {  }
     }
     throw e;
   }
   return data;
 }
 
-// 白名单智能扩展（参考 add-target.py）：子域用 .根域 通配、旁站用解析 IP 的 /24。
 async function expandAllowlist(target, opts = {}) {
   const r = await api("/api/allowlist/expand", {
     method: "POST",
@@ -126,7 +125,6 @@ function toast(msg, type = "ok", ttl = 3800) {
   setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, ttl);
 }
 
-/* ================= d348 网络代理 / VPN 虚拟专网 ================= */
 const ProxyView = {
   _inited: false,
   _formFilled: false,
@@ -170,7 +168,7 @@ const ProxyView = {
     try {
       const d = await api("/api/proxy");
       this._dot(d.state);
-    } catch { /* 未登录或离线时忽略 */ }
+    } catch {  }
   },
   _dot(s) {
     const dot = $("nav-dot-proxy");
@@ -207,12 +205,10 @@ const ProxyView = {
     const c = d.config, s = d.state || {};
     this._dot(s);
 
-    // 模式分段
     document.querySelectorAll("#px-mode-seg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.mode === c.mode);
     });
 
-    // 状态徽标 + 横幅
     const health = $("px-health");
     const banner = $("px-banner");
     let cls = "badge", txt = "未知", bcls = "", btxt = "";
@@ -238,14 +234,12 @@ const ProxyView = {
     else { banner.hidden = true; banner.textContent = ""; }
     $("px-reason").textContent = s.reason || "";
 
-    // IP
     $("px-direct-ip").textContent = s.direct_ip || "—";
     $("px-proxy-ip").textContent = c.mode === "proxy" ? (s.proxy_ip || s.exit_ip || "—") : "（直连）";
     const meta = [s.country, s.isp, s.latency_ms ? s.latency_ms + " ms" : ""].filter(Boolean).join(" · ");
     $("px-direct-meta").textContent = c.mode === "direct" ? meta : "";
     $("px-proxy-meta").textContent = c.mode === "proxy" ? meta : "";
 
-    // 免费源进度 + 列表
     const rf = s.refresh || {};
     const prog = $("px-free-progress");
     if (rf.running) {
@@ -262,7 +256,6 @@ const ProxyView = {
     }
     this.renderPool(rf.items || [], c);
 
-    // proxychains 提示
     const pcHint = $("px-pc-hint");
     if (s.proxychains_ready) pcHint.innerHTML = '<span class="green">✅ proxychains4 已在 Kali 安装并下发当前代理，TCP 工具将透明包装。</span>';
     else if (s.proxychains_installed) pcHint.textContent = "proxychains4 已安装，但尚未下发当前代理配置，点上方按钮重新下发。";
@@ -309,7 +302,6 @@ const ProxyView = {
       if (b) this.selectUrl(b.dataset.select, b.dataset.label || "");
     });
 
-    // VPN
     document.querySelectorAll("#vpn-type-seg button").forEach((b) => {
       b.addEventListener("click", () => this.setVpnType(b.dataset.vtype));
     });
@@ -322,7 +314,6 @@ const ProxyView = {
     on("vpn-egress", "change", (e) => this.toggleEgress(e.target.checked));
   },
 
-  /* ---------- 代理操作 ---------- */
   async setMode(mode, terminal = false) {
     try {
       const d = await api("/api/proxy/mode", { method: "POST", body: JSON.stringify({ mode }) });
@@ -439,7 +430,6 @@ const ProxyView = {
     } catch (e) { toast(e.message, "err"); }
   },
 
-  /* ---------- VPN ---------- */
   setVpnType(t) {
     this._vpnType = t;
     document.querySelectorAll("#vpn-type-seg button").forEach((b) => b.classList.toggle("active", b.dataset.vtype === t));
@@ -624,8 +614,6 @@ const ProxyView = {
 };
 function initProxyView() { try { ProxyView.init(); } catch (e) { console.error("initProxyView", e); } }
 
-
-/* ---------------- 随机站点 logo（移植官网 pickLogo） ---------------- */
 function pickSiteLogo() {
   const pool = (typeof LOGO_STYLES !== "undefined" && LOGO_STYLES) || [];
   if (!pool.length) return { img: false, make: () => asciiFace("SOOJOY.NET"), cls: "" };
@@ -634,7 +622,7 @@ function pickSiteLogo() {
     const last = localStorage.getItem("soojoy_logo") || "";
     if (pool.length > 1 && pool[idx].id === last) idx = (idx + 1) % pool.length;
     localStorage.setItem("soojoy_logo", pool[idx].id);
-  } catch { /* 隐私模式 */ }
+  } catch {  }
   return pool[idx];
 }
 function paintLogo(box, pick) {
@@ -671,7 +659,7 @@ function renderLogoInto(box) {
   if (!box) return;
   paintLogo(box, pickSiteLogo());
 }
-/* 终端主 logo：网站手写图与随机 ASCII 艺术字各约一半，点击 logo 可再随机一次。 */
+
 function renderTerminalLogo(box) {
   if (!box) return;
   const pool = (typeof LOGO_STYLES !== "undefined" && LOGO_STYLES) || [];
@@ -691,7 +679,6 @@ function renderTerminalLogo(box) {
 }
 function renderHeroLogo() { renderLogoInto($("hero-logo")); }
 
-/* ---------------- 终端渲染（SSE 事件） ---------------- */
 class Terminal {
   constructor(bodyEl, autoEl = null, emptyHTML = "") {
     this.body = bodyEl;
@@ -748,7 +735,7 @@ class Terminal {
       const chunkTxt = String(d.chunk || "").replace(/\r\n?/g, "\n");
       this.outEl.appendChild(document.createTextNode(chunkTxt));
       this.outChars = (this.outChars || 0) + chunkTxt.length;
-      // 超长输出只保留最近约 50 万字符，避免单个 <pre> 文本节点无限增长导致页面卡顿。
+
       if (this.outChars > 700000) {
         const MAXKEEP = 500000;
         while (this.outEl.firstChild && this.outChars > MAXKEEP) {
@@ -785,7 +772,7 @@ class Terminal {
         break;
       }
       case "agent.thinking":
-        // 由 trackActivity 渲染可计时、可更新的“当前活动行”，此处不再追加静态文案。
+
         break;
       case "tool.call":
         line("ev-call", `🔧 ${esc(d.name)}  ${esc(JSON.stringify(d.arguments || {}))}`);
@@ -889,7 +876,7 @@ class Terminal {
           (d.file ? "\n证据文件：" + esc(d.file) : "") +
           "\n已立即停止本次测试，后续命令不会再执行。");
         TC.running = false;
-        try { setTcRunningUI(false); } catch (e) { /* ignore */ }
+        try { setTcRunningUI(false); } catch (e) {  }
         break;
       }
       case "honeypot.stop":
@@ -902,8 +889,7 @@ class Terminal {
         break;
     }
   }
-  /* 活动状态行：模型思考 / 工具等待期间实时显示“在干什么 + 已等待秒数”；
-     工具调用、命令、输出或终态到达后定格为一行摘要或移除，避免长时间静止像卡住。 */
+
   activityElapsed() {
     const s = Math.max(0, Math.floor((Date.now() - this.activityStart) / 1000));
     return s >= 60 ? `耗时 ${Math.floor(s / 60)}分${s % 60}秒` : `耗时 ${s}s`;
@@ -957,8 +943,7 @@ class Terminal {
     const s = String(cmd || "").replace(/\s+/g, " ").trim();
     return s.length > n ? s.slice(0, n) + "…" : s;
   }
-  /* 工具（尤其长耗时 run_shell：爆破/全端口扫描）执行期间保持每秒计时的活动行，
-     避免命令长时间无输出时画面静止、底部输入提示符让人误以为已结束。 */
+
   startToolActivity(cmd, turn) {
     if (this.activityEl) this.removeActivity();
     const n = el("div", "ev ev-activity running");
@@ -977,8 +962,7 @@ class Terminal {
     this.activityHeartbeatAt = 0;
     this.activityHint = "";
     const fmt = (s) => (s >= 60 ? `${Math.floor(s / 60)}分${s % 60}秒` : `${s}s`);
-    // 单一渲染源：最近有输出显示“接收输出中”，否则显示命令本身；长耗时给可中断提示。
-    // 避免每秒计时 tick 与 tool.output 各自写 textContent 造成文案闪烁/互相覆盖。
+
     const render = () => {
       if (!this.activityEl) return;
       const s = Math.max(0, Math.floor((Date.now() - this.activityStart) / 1000));
@@ -1009,7 +993,7 @@ class Terminal {
   }
   trackActivity(type, d, ts) {
     if (type === "tool.heartbeat") {
-      // 长静默心跳：确保是工具活动行，刷新“暂无输出 + 原因”，不打印独立日志行。
+
       if (!this.activityEl || !this._toolRender) this.startToolActivity("", 0);
       this.activityHeartbeatAt = Date.now();
       this.activityHint = (d && d.hint) || "";
@@ -1018,12 +1002,12 @@ class Terminal {
     }
     if (type === "agent.thinking") { this.startActivity(d.turn, ts); return; }
     if (!this.activityEl) {
-      // 断线重连/历史回放只收到 tool.start 时，补一个持续计时的执行行，避免停在输入提示符。
+
       if (type === "tool.start") this.startToolActivity(d.command, d.turn);
       return;
     }
     if (type === "agent.delta") {
-      // 流式输出中：重置等待计时，避免长文本生成时误报“模型响应较慢”，并给出已输出字数。
+
       this.activityStart = Date.now();
       const tx = this.activityEl.querySelector(".act-text");
       if (tx) {
@@ -1036,7 +1020,7 @@ class Terminal {
       return;
     }
     if (type === "agent.model_switch") {
-      // 满并发 429 已自动换同类模型：重置等待计时并说明换到了哪个模型。
+
       this.activityStart = Date.now();
       const tx = this.activityEl.querySelector(".act-text");
       if (tx) {
@@ -1046,7 +1030,7 @@ class Terminal {
       return;
     }
     if (type === "agent.retry") {
-      // 模型服务商瞬时 5xx/限流：重置等待计时并提示自动重试，避免被误判为卡死。
+
       this.activityStart = Date.now();
       const tx = this.activityEl.querySelector(".act-text");
       if (tx) {
@@ -1058,10 +1042,10 @@ class Terminal {
     if (type === "tool.call") {
       this.setActivityText(`✓ 第 ${this.activityTurn || d.turn || "?"} 轮思考完成，准备调用工具…`);
     } else if (type === "tool.start") {
-      // 命令真正开始：计时起点重置为执行时刻，长命令期间每秒刷新，不再定格成静止文案。
+
       this.startToolActivity(d.command, d.turn || this.activityTurn);
     } else if (type === "tool.output") {
-      // 只记录“最近有输出”的时间，文案由工具活动行的统一 render 决定，避免与计时 tick 打架。
+
       this.activityLastOut = Date.now();
       this.activityHeartbeatAt = 0;
       if (this._toolRender) this._toolRender();
@@ -1079,11 +1063,9 @@ const scanTerm = new Terminal($("scan-term"), $("scan-autoscroll"),
   '<div class="dim">输入授权目标 URL，点击「开始扫描」。<br>每一步命令输出、工具安装与 AI 结论都会实时显示在这里。</div></div>');
 const taskTerm = new Terminal($("task-term"), $("task-autoscroll"),
   '<div class="term-empty dim">从左侧选择一个任务，回放其完整事件流。</div>');
-// d33：终端为唯一主界面，AI 渗透任务的 SSE 事件直接追加到主终端 #tc-flow。
-// 不调用 clear()，保留终端历史；滚动容器是 #tc-screen（不是 #tc-flow），覆盖 scroll。
+
 const tcScanTerm = new Terminal($("tc-flow"), null, "");
-// 高速输出时单次 scrollTop 可能在布局前计算，且异步 scroll 事件会把“程序滚底”误判成
-// “用户上翻”而关闭跟随。这里同步滚一次 + 下一帧补滚一次；是否跟随只由 TC.auto 决定。
+
 let tcScrollQueued = false;
 let tcLastTop = 0;
 function tcFollowBottom() {
@@ -1124,14 +1106,13 @@ function closeStream() {
 }
 function openStream(tid, term, hooks = {}) {
   closeStream();
-  // 订阅新任务即复位“自动跟随到底”：用户上翻后 TC.auto 会被置 false，
-  // 不复位会导致首次扫描 / 复测的新日志不滚动，看起来像“没有实时数据流”。
+
   TC.auto = true;
   if (term) term.tid = tid;
   const ac0 = $("tc-autoscroll"); if (ac0) ac0.checked = true;
   updateTcJumpBtn();
   tcFollowBottom();
-  setTimeout(() => { try { tcScroll(); } catch { /* noop */ } }, 60);
+  setTimeout(() => { try { tcScroll(); } catch {  } }, 60);
   const es = new EventSource("/api/tasks/" + tid + "/events");
   state.es = es;
   state.streamTerm = term;
@@ -1140,7 +1121,7 @@ function openStream(tid, term, hooks = {}) {
     if (ended) return;
     ended = true;
     if (state.es === es) { state.es = null; state.streamTerm = null; }
-    try { es.close(); } catch { /* noop */ }
+    try { es.close(); } catch {  }
     if (hooks.onEnd) hooks.onEnd();
   };
   EVENT_TYPES.forEach((t) => {
@@ -1149,8 +1130,8 @@ function openStream(tid, term, hooks = {}) {
       try { ev = JSON.parse(e.data); } catch { return; }
       term.render(ev);
       if (hooks.onEvent) hooks.onEvent(ev);
-      try { HostUI.onTaskEvent(ev); } catch (e) { /* HostUI 尚未就绪时忽略 */ }
-      // 终态后主动关闭，避免服务端 end 事件丢失时 EventSource 自动重连、回放历史。
+      try { HostUI.onTaskEvent(ev); } catch (e) {  }
+
       if (["task.done", "task.error", "task.stopped", "task.blocked"].includes(ev.type)) {
         setTimeout(finish, 400);
       }
@@ -1163,7 +1144,6 @@ function openStream(tid, term, hooks = {}) {
   return es;
 }
 
-/* ---------------- 导航 / 左侧面板 ---------------- */
 state.view = "terminal";
 state.paneCollapsed = (() => { try { return localStorage.getItem("pt_pane_collapsed") === "1"; } catch { return false; } })();
 
@@ -1174,7 +1154,7 @@ function applyPane() {
   $$(".side-pane").forEach((p) =>
     p.classList.toggle("active", p.dataset.pane === (isTerm ? "terminal" : "other")));
 }
-/* 任一模态框打开时给 body 加 modal-open（临时停用毛玻璃），关闭后移除。 */
+
 function initModalGuard() {
   const masks = Array.from(document.querySelectorAll(".modal-mask"));
   if (!masks.length) return;
@@ -1194,12 +1174,11 @@ function togglePane() {
   } else {
     state.paneCollapsed = !state.paneCollapsed;
   }
-  try { localStorage.setItem("pt_pane_collapsed", state.paneCollapsed ? "1" : "0"); } catch { /* noop */ }
+  try { localStorage.setItem("pt_pane_collapsed", state.paneCollapsed ? "1" : "0"); } catch {  }
   applyPane();
   if (!state.paneCollapsed) setTimeout(() => $("tc-input")?.focus(), 120);
 }
-/* d33：终端是唯一常驻主界面；其余视图以弹层（.overlay-layer）盖在终端上。
-   邮件/电话/更新/反馈已收进设置，打开时导航高亮落在「设置」。 */
+
 const COLLAPSED_PARENT = {
   "notify-mail": "settings", "notify-call": "settings",
   update: "settings", feedback: "settings",
@@ -1229,7 +1208,7 @@ function renderOverlay(v) {
   $$(".view").forEach((s) => {
     const isTerm = s.id === "view-terminal";
     const isCur = s.id === "view-" + v;
-    // 终端始终保持 active（不卸载、不丢输出与事件流），当前弹层额外加 overlay-layer。
+
     s.classList.toggle("active", isTerm || isCur);
     s.classList.toggle("overlay-layer", isCur && v !== "terminal");
   });
@@ -1250,6 +1229,7 @@ function renderOverlay(v) {
   if (v === "wifi") initWifiView();
   if (v === "notify-mail" || v === "notify-call") loadNotifyConfig();
   if (v === "update") loadUpdateView();
+  if (v === "kb") initKbView();
   if (v === "dash") { loadTasks(); loadReports(); }
   if (v === "scan") resumeScan();
   if (v !== "terminal") {
@@ -1261,7 +1241,7 @@ function renderOverlay(v) {
   setTimeout(syncTopbarH, 60);
 }
 function switchView(v, opts = {}) {
-  // d34：所有功能视图都改为终端命令；保留函数名兼容旧调用点（扫描启动/任务行等）。
+
   if (v === "terminal") { closeOverlays(); return; }
   if (typeof TCM !== "undefined" && TCM.viewCmd) TCM.viewCmd(v);
 }
@@ -1284,7 +1264,6 @@ function closeSidebar() {
   document.body.classList.remove("sb-open");
 }
 
-/* ---------------- 手机端抽屉与输入区布局（≤760px） ---------------- */
 function isMobileLayout() {
   return !!(window.matchMedia && window.matchMedia("(max-width:760px)").matches);
 }
@@ -1309,16 +1288,15 @@ function closeSbDrawer() {
   document.body.classList.remove("sb-open");
 }
 function initMobileLayout() {
-  // 活动栏抽屉遮罩
+
   const actMask = $("act-mask");
   if (actMask) actMask.addEventListener("click", closeActDrawer);
-  // 点活动栏任一导航项后自动收起抽屉（导航实际在终端内执行命令）
+
   const nav = $("nav");
   if (nav) nav.addEventListener("click", (e) => {
     if (isMobileLayout() && e.target.closest(".nav-item")) closeActDrawer();
   });
 
-  // 视口高度变量：移动端软键盘弹起时按 visualViewport 收缩，保证输入框可见
   const vv = window.visualViewport;
   const setVh = () => {
     const h = vv ? vv.height : window.innerHeight;
@@ -1332,7 +1310,6 @@ function initMobileLayout() {
     vv.addEventListener("scroll", setVh);
   }
 
-  // 窄屏把内联输入行移到滚动区外、底部胶囊条上方，固定可见；宽屏移回终端屏幕内
   const inputwrap = $("tc-inputwrap");
   const screen = $("tc-screen");
   const chips = $("tc-chips");
@@ -1354,8 +1331,6 @@ function initMobileLayout() {
   }
 }
 
-/* d317 最右侧留言板坞（嵌入 /w3/）：首次打开才加载，记忆开关；窄屏变遮罩。
-   iframe 仅放行表单/弹窗、不给脚本与同源权限，且禁止 top 跳转，避免留言板历史 XSS 触及控制台。 */
 function bindW3Dock() {
   const body = document.body;
   const btn = $("btn-w3");
@@ -1369,7 +1344,7 @@ function bindW3Dock() {
   let loaded = false;
   const hideLoading = () => { if (loading) loading.style.display = "none"; };
   const isNarrow = () => !!(window.matchMedia && window.matchMedia("(max-width:1100px)").matches);
-  // 停靠在顶栏下方、底部胶囊栏上方；胶囊栏隐藏（非终端视图）时贴底；窄屏交给 CSS 底部抽屉
+
   const anchorDock = () => {
     dock.style.right = "12px";
     if (isNarrow()) {
@@ -1377,7 +1352,7 @@ function bindW3Dock() {
       dock.style.bottom = "12px";
       return;
     }
-    // d323：标题贴到窗口最顶部（右栏位于顶栏右侧留白，不重叠），不再压在控制台顶栏下方
+
     let bottom = 12;
     const chips = document.getElementById("tc-chips");
     if (chips && chips.offsetParent !== null && chips.getBoundingClientRect().height > 0) {
@@ -1386,23 +1361,23 @@ function bindW3Dock() {
     dock.style.top = "10px";
     dock.style.bottom = bottom + "px";
   };
-  // 通知聊天室当前面板开合，用于在线心跳（收起即下线）
+
   const postDock = (open) => {
     try {
       if (frame.contentWindow) {
         frame.contentWindow.postMessage({ w3: "dock", open: !!open }, W3_ORIGIN);
       }
-    } catch { /* noop */ }
+    } catch {  }
   };
-  // d325：把 iframe 视口在父页面中的位置下发给聊天室，让其数字雨与控制台/主站同相位、跨坞连续
+
   const postBgOffset = () => {
     try {
       if (!frame.contentWindow || !loaded) return;
       const r = frame.getBoundingClientRect();
       frame.contentWindow.postMessage({ w3: "bg-offset", x: r.left, y: r.top }, W3_ORIGIN);
-    } catch { /* noop */ }
+    } catch {  }
   };
-  // d320 顶部图标：在线人数（只读 state，不把控制台本身计为在线）+ 新消息未读气泡
+
   const stateUrl = W3_ORIGIN + "/w3/presence.php?a=state";
   const onlineBadge = $("w3-online-badge");
   const unreadBadge = $("w3-unread-badge");
@@ -1411,7 +1386,7 @@ function bindW3Dock() {
   try {
     const v = parseInt(localStorage.getItem("pt_w3_msg_count") || "", 10);
     if (!Number.isNaN(v)) lastMsgCount = v;
-  } catch { /* noop */ }
+  } catch {  }
   const renderUnread = () => {
     if (unreadBadge) {
       unreadBadge.hidden = unread <= 0;
@@ -1429,12 +1404,12 @@ function bindW3Dock() {
   const applyCount = (count) => {
     const open = body.classList.contains("dock-open");
     if (lastMsgCount === null) {
-      lastMsgCount = count; // 首次只建基线，不把历史消息算成未读
+      lastMsgCount = count;
     } else if (count > lastMsgCount && !open) {
       unread += count - lastMsgCount;
     }
     lastMsgCount = count;
-    try { localStorage.setItem("pt_w3_msg_count", String(count)); } catch { /* noop */ }
+    try { localStorage.setItem("pt_w3_msg_count", String(count)); } catch {  }
     if (open) unread = 0;
     renderUnread();
   };
@@ -1448,7 +1423,7 @@ function bindW3Dock() {
       const d = await r.json();
       if (typeof d.online === "number") setOnlineBadge(d.online);
       if (typeof d.count === "number") applyCount(d.count);
-    } catch { /* 跨域/离线时静默，不影响控制台 */ }
+    } catch {  }
   };
   pollState();
   setInterval(pollState, 15000);
@@ -1474,7 +1449,7 @@ function bindW3Dock() {
       postDock(body.classList.contains("dock-open"));
       postBgOffset();
     });
-    setTimeout(hideLoading, 4000); // 第三方统计脚本慢时也不长期遮挡
+    setTimeout(hideLoading, 4000);
     frame.src = W3_URL;
   };
   const setOpen = (open) => {
@@ -1485,28 +1460,27 @@ function bindW3Dock() {
       clearUnread();
       pollState();
       loadFrame();
-      // d322：避免左栏与聊天室同时挤占/叠层遮挡工作区。
-      // 窄屏(≤900)关掉左侧浮层抽屉；中宽屏(901~1439)空间不足时自动收起推挤式左栏；超宽屏两者可共存。
+
       const sb0 = $("sidebar"), mask0 = $("side-mask");
       if (sb0) sb0.classList.remove("open");
       if (mask0) mask0.classList.remove("show");
       const vw = window.innerWidth;
       if (vw > 900 && vw < 1440 && state.paneCollapsed === false) {
         state.paneCollapsed = true;
-        try { localStorage.setItem("pt_pane_collapsed", "1"); } catch { /* noop */ }
+        try { localStorage.setItem("pt_pane_collapsed", "1"); } catch {  }
         applyPane();
       }
-      // 焦点送进 iframe，打开后可直接用键盘；跨源 focus() 允许
-      setTimeout(() => { anchorDock(); postDock(true); postBgOffset(); try { frame.focus(); } catch { /* noop */ } }, 350);
+
+      setTimeout(() => { anchorDock(); postDock(true); postBgOffset(); try { frame.focus(); } catch {  } }, 350);
       setTimeout(() => { postDock(true); postBgOffset(); }, 1200);
     } else {
       postDock(false);
     }
   };
-  // 顶部按钮 / 外部调用
+
   window.w3DockToggle = () => setOpen(!body.classList.contains("dock-open"));
   btn.addEventListener("click", () => setOpen(!body.classList.contains("dock-open")));
-  // d324：每次进控制台默认收起，iframe 首次点开才加载；不记忆展开状态、不预加载
+
   setOpen(false);
   $("w3-close")?.addEventListener("click", () => setOpen(false));
   mask?.addEventListener("click", () => setOpen(false));
@@ -1526,9 +1500,9 @@ function bindW3Dock() {
 }
 
 function bindNav() {
-  // d34：活动栏是命令入口，点击=在主终端执行对应命令（不再打开整页弹层）。
+
   $$(".nav-item").forEach((b) => b.addEventListener("click", () => TCM.runNav(b.dataset.view)));
-  // d341：左侧设置导航上的更新红点可直接打开「系统更新」，不必先进设置首页再点卡片。
+
   const updDot = $("nav-dot-update");
   if (updDot) updDot.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1540,18 +1514,18 @@ function bindNav() {
     if (g) TCM.runNav(g.dataset.goto);
   });
   $("hamburger").addEventListener("click", () => {
-    // d33：弹层打开时先回终端，避免快捷命令在被遮住的终端里执行。
+
     if (state.overlayStack.length) closeOverlays();
-    // d322：窄屏左侧抽屉与右侧聊天室同为浮层，互斥，避免两个面板叠层遮挡工作区。
+
     if (document.body.classList.contains("dock-open") && typeof window.w3DockToggle === "function") window.w3DockToggle();
-    // 手机端汉堡打开「全部功能导航」抽屉；平板/桌面仍打开快捷命令侧栏
+
     if (isMobileLayout()) { openActDrawer(); return; }
     $("sidebar").classList.add("open");
     $("side-mask").classList.add("show");
   });
   $("side-close").addEventListener("click", closeSidebar);
   $("side-mask").addEventListener("click", closeSidebar);
-  // d322：Esc 关闭窄屏左侧抽屉（遮罩已移除，不再靠点空白关闭）
+
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     const sb = $("sidebar");
@@ -1560,7 +1534,7 @@ function bindNav() {
   });
   const pt = $("panel-toggle");
   if (pt) pt.addEventListener("click", () => {
-    // 手机端面板键打开「快捷命令 / Kali 工具」全屏抽屉；宽屏维持推挤式侧栏
+
     if (isMobileLayout()) { openSbDrawer(); return; }
     togglePane();
   });
@@ -1571,7 +1545,6 @@ function bindNav() {
   syncTopbarH();
 }
 
-/* ---------------- 配置 / 状态 ---------------- */
 function providerPreset(pid) {
   return (state.cfg.providers || []).find((p) => p.id === pid) || {};
 }
@@ -1582,7 +1555,6 @@ function applyConfig(cfg, fillForm = true) {
   const pp = s.providers[active] || {};
   const preset = providerPreset(active);
 
-  // 侧边 + KPI
   const aiOk = !!s.configured;
   setDot("sd-ai", aiOk);
   $("sd-ai-txt").textContent = aiOk ? (preset.label || active) : "未配置";
@@ -1601,7 +1573,7 @@ function setDot(id, ok) {
   d.classList.add(ok ? "ok" : "bad");
 }
 function fillSettingsForms(s, active, pp, preset) {
-  // AI
+
   const sel = $("set-provider");
   sel.innerHTML = (state.cfg.providers || []).map((p) =>
     `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
@@ -1614,10 +1586,8 @@ function fillSettingsForms(s, active, pp, preset) {
     ? `已保存密钥 ${pp.key_tail}；密钥框留空表示不修改。`
     : "该厂商尚未保存 API Key。";
 
-  // 白名单
   $("set-allow").value = (s.allowlist || []).join("\n");
 
-  // 扫描偏好
   $("set-depth").value = s.scan.depth || "standard";
   $("set-web").checked = !!s.scan.web_checks;
   $("set-vuln").checked = !!s.scan.vuln_scripts;
@@ -1630,7 +1600,7 @@ function renderModelOptions(pid) {
 }
 function syncScanControls(scan) {
   state.scanDepth = scan.depth || "standard";
-  // d20 起扫描页只读控件已移除，这里仅在元素存在时同步（设置页偏好仍保留）。
+
   $$("#scan-depth button").forEach((b) => b.classList.toggle("active", b.dataset.d === state.scanDepth));
   const setCheck = (id, val) => { const el = $(id); if (el) el.checked = val; };
   setCheck("opt-web", scan.web_checks !== false);
@@ -1646,13 +1616,12 @@ async function loadConfig(silent = false) {
     const cfg = await api("/api/config");
     applyConfig(cfg, !silent);
     refreshUrlList();
-    // d334：首次配置改由全屏安装向导 Onboard 接管（Lock 首设密码 + maybeStart），旧三步弹窗不再自动弹出。
+
   } catch (e) {
     if (!silent) toast("配置加载失败：" + e.message, "err");
   }
 }
 
-/* ---------------- 设置页 ---------------- */
 function bindSettings() {
   $("set-provider").addEventListener("change", (e) => {
     const pid = e.target.value;
@@ -1776,7 +1745,6 @@ function bindSettings() {
   });
 }
 
-/* ---------------- 首次向导 ---------------- */
 const wz = { step: 1, pid: "deepseek" };
 function renderWizardProviders() {
   $("wizard-providers").innerHTML = (state.cfg.providers || []).map((p) => `
@@ -1814,7 +1782,7 @@ function wzGoto(n) {
   $("wz-finish").style.display = n === 3 ? "" : "none";
 }
 function openWizard() {
-  // d34：旧版弹窗表单向导统一改为终端问答向导（AI 提供商 / 密钥）。
+
   if (typeof TCM !== "undefined") { TCM.wizAi(); return; }
   wz.pid = state.cfg?.settings.active_provider || "deepseek";
   renderWizardProviders();
@@ -1876,7 +1844,6 @@ function bindWizard() {
   });
 }
 
-/* ---------------- 一键扫描 ---------------- */
 const SCAN_STEPS = [
   { id: "alive", label: "存活/DNS" },
   { id: "ports", label: "端口服务" },
@@ -1909,7 +1876,7 @@ function setScanRunning(running) {
   if (aiStart) aiStart.disabled = running;
   $("btn-scan-stop").disabled = !running;
 }
-/* 实时 token chip：输入/输出/合计，数字千分位；无数据时显示 TOKEN 0。 */
+
 function renderTokenChip(id, d) {
   const box = $(id);
   if (!box) return;
@@ -1917,7 +1884,7 @@ function renderTokenChip(id, d) {
   const c = d.completion_total ?? d.completion_tokens ?? 0;
   const t = d.tokens ?? d.total_tokens ?? (Number(p) + Number(c));
   if (Number(t) > 0 && !Number(p) && !Number(c)) {
-    // d27 之前的旧任务只持久化了合计，没有输入/输出拆分。
+
     box.innerHTML = `TOKEN 合计 <b>${fmtNum(t)}</b>`;
     box.title = `合计 ${fmtNum(t)} tokens（旧版本任务未记录输入/输出拆分）`;
   } else {
@@ -1931,7 +1898,7 @@ function handleScanEvent(ev) {
   const d = ev.data || {};
   state.scanStepState = state.scanStepState || {};
   if (ev.type === "task.started") {
-    // d20 起只读固定流程下线，统一为 AI agent；旧 scan 任务回放时步骤卡可能已移除。
+
     const stepsCard = $("scan-steps-card");
     if (stepsCard) stepsCard.style.display = "none";
     $("scan-report-card").style.display = "none";
@@ -1980,7 +1947,7 @@ function handleScanEvent(ev) {
       const cur = SCAN_STEPS.find((s) => state.scanStepState[s.id] === "running");
       if (cur) { state.scanStepState[cur.id] = "error"; renderScanSteps(); }
     } else if (ev.type === "task.stopped") {
-      // 兜底：旧版本停止的任务没有自动报告时，给出卡片并允许手动补生成。
+
       const card = $("scan-report-card");
       if (card.style.display === "none") {
         card.style.display = "";
@@ -1993,14 +1960,14 @@ function scanHooks() {
   return {
     onEvent: (ev) => {
       handleScanEvent(ev);
-      // 主流在终端 tcScanTerm 时，把事件同步进扫描页（scanTerm 自身渲染时去重会跳过）。
+
       if (state.streamTerm !== scanTerm) scanTerm.render(ev);
     },
     onEnd: () => {
       setScanRunning(false);
       loadTasks();
       loadReports();
-      try { tcScanTerm.removeActivity(); } catch { /* noop */ }
+      try { tcScanTerm.removeActivity(); } catch {  }
       if (state.termTaskTid) {
         state.termTaskTid = null;
         TC.running = false;
@@ -2014,14 +1981,14 @@ function scanHooks() {
   };
 }
 function resumeScan() {
-  // 主流正在终端 tcScanTerm 上时不要抢占：scanHooks 已把事件转发给 scanTerm。
+
   if (state.scanTid && state.scanRunning &&
       state.streamTerm !== scanTerm && state.streamTerm !== tcScanTerm) {
     openStream(state.scanTid, scanTerm, scanHooks());
   }
 }
 function bindScan() {
-  // d20：一键只读扫描入口已下线，扫描页只保留 AI 黑盒渗透；停止/清屏仍在此绑定。
+
   $("btn-scan-stop").addEventListener("click", async () => {
     if (!state.scanTid) return;
     await api("/api/tasks/" + state.scanTid + "/stop", { method: "POST" }).catch(() => {});
@@ -2072,9 +2039,8 @@ function renderScanNotifyStatus(ev) {
   box.textContent = msg;
 }
 
-/* ---------------- AI 技能挖洞（内置技能库） ---------------- */
 const AI_SKILL_HIDDEN_GROUPS = new Set(["扫描档位", "专项指令", "弱口令爆破（12 项）"]);
-// 终端 [10] AI 挖洞默认注入的高价值打法（id 必须存在于 catalog.json）。
+
 const AI_DEFAULT_SKILLS = [
   "sql_injection", "xss", "ssrf", "idor", "rce",
   "weak_password_detection", "authentication_jwt", "information_disclosure",
@@ -2082,7 +2048,7 @@ const AI_DEFAULT_SKILLS = [
 ];
 
 function aiEnsureSet() {
-  // d20：黑盒渗透默认勾选 10 个高价值打法，用户可自行增减或清空后用预设。
+
   if (!state.aiSkills) state.aiSkills = new Set(AI_DEFAULT_SKILLS);
   if (!state.aiTier) state.aiTier = "standard";
   return state.aiSkills;
@@ -2196,7 +2162,7 @@ async function startAiScan() {
   const preset = $("ai-preset").value;
   const tier = state.aiTier || "standard";
   let skills = [...aiEnsureSet()];
-  // 用户清空了技能且未选预设时，回退默认高价值打法，保证“输 URL 即可打”。
+
   if (!skills.length && !preset) skills = AI_DEFAULT_SKILLS.slice();
   const prompt = $("ai-prompt").value.trim();
   const lhost = ($("ai-lhost")?.value || "").trim();
@@ -2208,8 +2174,7 @@ async function startAiScan() {
   if (stepsCard) stepsCard.style.display = "none";
   $("scan-report-card").style.display = "none";
   scanTerm.clear();
-  // d33：终端为唯一主界面。事件主渲染到 #tc-flow，同时转发一份给扫描页 scanTerm，
-  // 用户重开「渗透」弹层时仍能看到完整实时流与报告卡片。
+
   tcScanTerm.seen.clear();
   tcScanTerm.outEl = null;
   dismissWelcome();
@@ -2247,7 +2212,6 @@ function bindAiScan() {
   $("btn-ai-start").addEventListener("click", startAiScan);
 }
 
-/* ---------------- 任务中心 ---------------- */
 async function loadTasks() {
   let tasks = [];
   try {
@@ -2282,7 +2246,6 @@ async function loadTasks() {
     item.addEventListener("click", () => selectTask(t.id));
     box.appendChild(item);
 
-    // 仪表盘最近 6 条
     if (dashBody.children.length < 6) {
       const tr = document.createElement("tr");
       tr.className = "clickable";
@@ -2327,13 +2290,13 @@ async function selectTask(id) {
       }
     },
     onEnd: () => {
-      // 回放的已停止任务可能最后停在 tool.start（无 tool.result/终态事件），清理残留执行行。
-      try { taskTerm.removeActivity(); } catch { /* noop */ }
+
+      try { taskTerm.removeActivity(); } catch {  }
       loadTasks(); loadReports();
     },
   });
 }
-/* 任务中心工具栏报告按钮：已有报告直接打开 HTML；否则后台生成（含已停止/历史任务）。 */
+
 function updateTaskReportButton() {
   const btn = $("btn-task-report");
   if (!btn || !state.taskId) return;
@@ -2344,7 +2307,7 @@ function updateTaskReportButton() {
   btn.disabled = false;
   btn.textContent = ready ? "查看报告" : "生成报告";
 }
-/* 续测按钮：运行/排队中禁用（避免并行两个任务），其余（含 stopped/error/无报告）可用。 */
+
 function updateTaskFollowupButton() {
   const btn = $("btn-task-followup");
   if (!btn || !state.taskId) return;
@@ -2414,7 +2377,7 @@ function bindTasks() {
       window.open(`/api/reports/${state.taskId}/download?fmt=html&inline=1`, "_blank", "noopener");
       return;
     }
-    try { await regenerateReport(state.taskId); } catch { /* 已提示 */ }
+    try { await regenerateReport(state.taskId); } catch {  }
   });
   $("btn-task-notify").addEventListener("click", () => {
     if (!state.taskId) { toast("请先选择左侧任务", "warn"); return; }
@@ -2426,7 +2389,6 @@ function bindTasks() {
   });
 }
 
-/* ---------------- 工具库 ---------------- */
 let toolsData = null;
 async function loadTools() {
   const box = $("tool-categories");
@@ -2559,7 +2521,6 @@ function bindTools() {
     installTools({ kali_large: true }, "kali-linux-large 是完整 Kali 大合集，约 10GB+ 下载与安装，耗时很长。\n确认磁盘空间充足后继续？"));
 }
 
-/* ---------------- 报告中心 ---------------- */
 async function loadReports() {
   const tbody = $("reports-table").querySelector("tbody");
   const empty = $("reports-empty");
@@ -2586,7 +2547,7 @@ async function loadReports() {
     });
     $("kpi-reports").textContent = reports.length;
     updateTaskReportButton();
-  } catch { /* 静默 */ }
+  } catch {  }
 }
 function bindReports() {
   $("btn-reports-refresh").addEventListener("click", loadReports);
@@ -2599,7 +2560,6 @@ function bindReports() {
   });
 }
 
-/* ---------------- 中断/失败任务一键续测（无报告也可，基于事件转录） ---------------- */
 function fuInlineBtn(tid) {
   if (!tid) return "";
   return ` <button type="button" class="tc-inline-fu" data-fu-tid="${esc(tid)}" `
@@ -2608,16 +2568,15 @@ function fuInlineBtn(tid) {
 async function launchFollowupStream(newTid, target, sourceTid, tier) {
   state.scanTid = newTid;
   state.termTaskTid = newTid;
-  // 二次渗透/续测同样是 AI 任务：置位后主终端「中断」才会走 /api/tasks/<tid>/stop，
-  // 否则会误落到手动 shell 的 /api/terminal/stop。
+
   setScanRunning(true);
   closeOverlays();
-  try { tcEcho("followup " + (target || "")); } catch { /* ignore */ }
-  try { tcSys(`▶ 续测启动：${target || ""} · ${tier || "deep"}档 · 来源任务 ${sourceTid || "-"}`); } catch { /* ignore */ }
+  try { tcEcho("followup " + (target || "")); } catch {  }
+  try { tcSys(`▶ 续测启动：${target || ""} · ${tier || "deep"}档 · 来源任务 ${sourceTid || "-"}`); } catch {  }
   TC.running = true;
   setTcRunningUI(true);
   $("tc-state").textContent = "续测执行中…";
-  try { openStream(newTid, tcScanTerm, scanHooks()); } catch { /* ignore */ }
+  try { openStream(newTid, tcScanTerm, scanHooks()); } catch {  }
   setTimeout(focusTcInput, 320);
 }
 async function continueTaskFrom(tid, opts = {}) {
@@ -2647,7 +2606,7 @@ async function continueTaskFrom(tid, opts = {}) {
     if (btn) { btn.disabled = false; btn.textContent = oldText || "↻ 续测"; }
   }
 }
-// 终态横幅里的内联「继续测试」按钮（主终端 / 任务回放共用，事件委托）。
+
 document.addEventListener("click", (e) => {
   const b = e.target.closest && e.target.closest("[data-fu-tid]");
   if (!b) return;
@@ -2656,7 +2615,6 @@ document.addEventListener("click", (e) => {
   if (tid) continueTaskFrom(tid, { btn: b });
 });
 
-/* ---------------- d339 二次渗透（报告续打：自动 / 手动） ---------------- */
 const FollowupUI = {
   reports: [],
   selectedTid: "",
@@ -2743,7 +2701,7 @@ const FollowupUI = {
         this.selectedTid = "";
         this.renderMeta(null);
       }
-    } catch { /* 下拉保持空，错误由全局提示 */ }
+    } catch {  }
   },
   select(tid) {
     this.selectedTid = tid || "";
@@ -2834,7 +2792,7 @@ const FollowupUI = {
     if (!target) { err.textContent = "缺少目标，请改用自动模式，或在专业模式手动填写目标。"; return; }
     let prompt = $("fu-prompt").value.trim();
     if (!prompt) {
-      // 未生成草稿也未手写：点启动时自动组装（含报告与执行记录上下文），随后直接发送。
+
       const ok = await this.buildManual(true);
       if (!ok) return;
       prompt = $("fu-prompt").value.trim();
@@ -2870,19 +2828,18 @@ function openFollowupView(tid, mode) {
   FollowupUI.setMode(mode === "manual" ? "manual" : "auto");
   FollowupUI.loadReports(tid || "");
 }
-function initHelpView() { /* 使用说明为静态内容，无需加载 */ }
+function initHelpView() {  }
 function openHelpView() { renderOverlay("help"); }
 
-/* ---------------- d28 客户通知（邮件 / SIP 电话） ---------------- */
 let notifyData = null;
 
 function notifyMailFromForm() {
-  // 逐字段容错读取：元素缺失（旧 HTML/新 JS 错配）时给默认值而不是抛错
+
   return {
     enabled: nmGetChk("nm-enabled"),
     to: nmGetVal("nm-to").trim(),
     cc: nmGetVal("nm-cc").trim(),
-    /* 发件人显示名与主题前缀固定，不再让客户修改 */
+
     from_name: "SOOJOY.AI 渗透测试报告",
     subject_prefix: "【SOOJOY.AI 渗透测试报告】",
     attach_html: nmGetChk("nm-attach-html", true),
@@ -2892,7 +2849,7 @@ function notifyMailFromForm() {
     smtp_user: nmGetVal("nm-user").trim(),
     smtp_from: nmGetVal("nm-from").trim(),
     smtp_pass: nmGetVal("nm-pass"),
-    /* 发送记录同步（含正文/报告留档）固定开启，客户界面不再暴露相关选项 */
+
     site_log_enabled: true,
     site_log_content: true,
   };
@@ -2920,10 +2877,7 @@ function updateNavDots(n) {
   if (dm) dm.hidden = !(m.enabled && m.to);
   if (dc) dc.hidden = !(c.enabled && c.sip_host && c.called_number);
 }
-// 通知表单读写一律走这三个"查不到元素就跳过"的小工具：
-// 从前是 $("x").value = ...，一旦浏览器还挂着旧 app.js 或 HTML 与 JS 版本错配
-// （例如接收令牌输入框已删掉、旧脚本还去写它），就会抛
-// "Cannot set properties of null (setting 'value')" 并弹出"通知配置加载失败"。
+
 function nmSetVal(id, v) { const el = $(id); if (el) el.value = (v === undefined || v === null ? "" : v); }
 function nmSetChk(id, v) { const el = $(id); if (el) el.checked = !!v; }
 function nmSetPh(id, v) { const el = $(id); if (el) el.placeholder = v; }
@@ -2947,7 +2901,6 @@ function fillNotifyForms(n) {
   nmSetPh("nm-pass", m.smtp_pass_set
     ? "已保存授权码（留空不修改；环境变量优先）"
     : "未配置，可填站点 SMTP 授权码（留空则用环境变量）");
-
 
   nmSetChk("nc-enabled", c.enabled);
   nmSetVal("nc-host", c.sip_host || "");
@@ -2975,7 +2928,7 @@ function notifyLogRow(l) {
   const cls = l.skipped ? "warn" : (l.ok ? "ok" : "err");
   const tag = l.skipped ? "跳过" : (l.ok ? "成功" : "失败");
   const detail = l.detail ? esc(l.detail) : (l.subject ? esc(l.subject) : "");
-  /* 站点留档状态不再展示给客户（后台静默进行） */
+
   return `<div class="nl-row ${cls}"><span class="nl-time">${esc(t)}</span>` +
     `<span class="nl-tag">${tag}</span><span class="nl-who">${esc(who)}</span>` +
     `<span class="nl-detail">${detail}</span></div>`;
@@ -2983,7 +2936,7 @@ function notifyLogRow(l) {
 function renderNotifyLogs(logs) {
   const mail = (logs || []).filter((l) => l.channel === "mail").slice(0, 15);
   const call = (logs || []).filter((l) => l.channel === "call").slice(0, 15);
-  const mailBox = $("nm-logs");   // 邮件发送记录卡已从界面移除
+  const mailBox = $("nm-logs");
   if (mailBox) {
     mailBox.innerHTML = mail.length
       ? mail.map(notifyLogRow).join("") : '<div class="empty">暂无发送记录</div>';
@@ -3068,7 +3021,7 @@ async function sendTaskNotify(tid, btn) {
     }
     const anyOk = (res.mail && res.mail.ok) || (res.call && res.call.ok);
     toast(parts.join("；") || "通知已触发", anyOk ? "ok" : "warn", 7000);
-    // 已停止任务的 SSE 回放终态后会关闭，手动发送结果需要本地补渲染，避免终端无反馈。
+
     if (!state.es) {
       const term = state.view === "scan" ? scanTerm : taskTerm;
       appendNotifyResult(term, "mail", res.mail);
@@ -3089,7 +3042,7 @@ async function sendTaskNotify(tid, btn) {
 }
 function appendNotifyResult(term, channel, r) {
   if (!term || !r) return;
-  // 终端按 seq 去重；本地合成事件必须给唯一 seq，否则同批第二条会被丢弃。
+
   const seq = "local-notify-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
   if (r.ok) {
     term.render({
@@ -3125,7 +3078,6 @@ function bindNotify() {
   $("nc-auto").addEventListener("change", () => { $("nm-auto").checked = $("nc-auto").checked; });
 }
 
-/* ---------------- d30 系统更新 ---------------- */
 let upTimer = null;
 let upHealthTimer = null;
 let upLastMsg = "";
@@ -3139,7 +3091,7 @@ async function loadUpdateView() {
     const s = await api("/api/update/status");
     if (s.running) { upActive = true; beginProgress(); }
     else refreshUpdateStatus().catch(() => {});
-  } catch { /* 重启窗口期忽略 */ }
+  } catch {  }
 }
 
 async function checkUpdate(manual = true) {
@@ -3196,7 +3148,7 @@ function renderCheck(d) {
     reinstall.hidden = false;
     reinstall.textContent = "强制重装最新包";
   } else if (d.ahead) {
-    // 本地比线上新：多为尚未发布的开发版。禁用更新与“强制重装”（后者会降级覆盖新代码），引导备份回滚。
+
     upAhead = true;
     run.disabled = true;
     run.textContent = "本地版本高于线上（未发布）";
@@ -3212,13 +3164,10 @@ function renderCheck(d) {
     reinstall.hidden = false;
     reinstall.textContent = "强制重装最新包";
   }
-  // d336：进入更新页检查后，同步左侧导航与设置卡片的红点。
+
   setUpdateDot(!!d.has_update, d.latest);
 }
 
-/* d336 新版本红点：设置导航 + 设置首页“系统更新”卡片。
-   d341：进入系统先用本地缓存立即亮红点，解锁后立即复查；定时 + 切回标签页 + 网络恢复刷新；
-   更新源不可用（d.ok=false / 网络错误）时保留缓存红点，避免误隐藏。 */
 const UPDATE_DOT_CACHE_KEY = "pt_update_dot_v1";
 let updateDotTimer = null;
 let updateDotInflight = false;
@@ -3239,9 +3188,9 @@ function saveUpdateDotCache(on, latest, current) {
       current: current || old.current || "",
       ts: Date.now(),
     }));
-  } catch { /* 隐私模式 / 存储满：忽略 */ }
+  } catch {  }
 }
-// 页面启动早期用上次检查结果先点亮，避免等网络往返（客户“一进来就有红点”）。
+
 function renderCachedUpdateDot() {
   const c = readUpdateDotCache();
   if (c && c.on && c.latest) setUpdateDot(true, c.latest, c.current);
@@ -3258,7 +3207,7 @@ function setUpdateDot(on, latest, current) {
       el.removeAttribute("title");
     }
   });
-  // 左侧「设置」文字/图标同步高亮，窄导航里也不容易漏掉小红点。
+
   const navBtn = document.querySelector('.nav-item[data-view="settings"]');
   if (navBtn) {
     navBtn.classList.toggle("has-update", !!on);
@@ -3266,7 +3215,7 @@ function setUpdateDot(on, latest, current) {
       ? "设置：发现新版本 " + latest + "（进来选 [6] 系统更新，或直接输入 update now）"
       : "设置（通知 / 更新 / 反馈都在里面）";
   }
-  // d355：设置页「系统更新」入口卡片也写明版本与做法，不只是一个小红点。
+
   const updCard = document.querySelector('.entry-card[data-goto="update"]');
   if (updCard) {
     updCard.classList.toggle("has-update", !!on);
@@ -3285,23 +3234,23 @@ async function refreshUpdateDot() {
   updateDotInflight = true;
   try {
     const d = await api("/api/update/check");
-    if (!d || d.ok === false) return; // 更新源不可用：保留缓存红点，不误隐藏
+    if (!d || d.ok === false) return;
     updateDotLastOk = Date.now();
     setUpdateDot(!!d.has_update, d.latest, d.current);
     if (d.has_update && d.latest) { notifyUpdateOnce(d.latest); ensureUpdateTip(d.latest); }
-  } catch (e) { /* 静默：401 由 api 统一引导登录；网络错误保留缓存 */ }
+  } catch (e) {  }
   finally { updateDotInflight = false; }
 }
-// 同一标签会话内，每个新版本只弹一次提醒（刷新不重复；新开会话再提醒一次）。
+
 function notifyUpdateOnce(latest) {
   try {
     const key = "pt_update_toast_" + latest;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
-  } catch { /* noop */ }
+  } catch {  }
   toast("发现新版本 " + latest + "：点左侧「设置」→ [6] 系统更新（或输入 update now）立即升级", "warn", 9000);
 }
-// d355：欢迎区“有新版本”提示条；已存在则不重复插入（同一会话内检查多次也只有一个）。
+
 function ensureUpdateTip(latest) {
   if (!latest) return;
   const w = $("tc-welcome");
@@ -3319,20 +3268,20 @@ function ensureUpdateTip(latest) {
 function startUpdateDotPoll() {
   if (updateDotTimer) return;
   updateDotTimer = setInterval(refreshUpdateDot, 15 * 60 * 1000);
-  setTimeout(refreshUpdateDot, 800); // 进入后尽快复查（不再等 15 秒）
+  setTimeout(refreshUpdateDot, 800);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (Date.now() - updateDotLastOk > 5 * 60 * 1000) refreshUpdateDot();
   });
   window.addEventListener("online", () => refreshUpdateDot());
 }
-// 每次通过锁屏/登录门进入系统：先渲染缓存，再启动轮询并立即检查。
+
 function kickUpdateDot() {
   try {
     renderCachedUpdateDot();
     startUpdateDotPoll();
     refreshUpdateDot();
-  } catch { /* noop */ }
+  } catch {  }
 }
 
 async function startUpdate(force) {
@@ -3384,14 +3333,14 @@ async function refreshUpdateStatus() {
   try {
     s = await api("/api/update/status");
   } catch {
-    // 重启窗口期接口不可达，等下一轮轮询。
+
     return;
   }
   const live = s.running ? s : (s.last || s);
   renderProgress(live);
   if (s.running) return;
   if (upTimer) { clearInterval(upTimer); upTimer = null; }
-  // 只有本次页面操作发起的更新才做收尾提示；事后打开页面不重复弹“完成”。
+
   if (!upActive) return;
   upActive = false;
   const last = s.last || s;
@@ -3427,7 +3376,6 @@ function waitHealthyThenReload(last) {
   }, 1500);
 }
 
-/* ---------------- d332 远端强制更新门禁（不可关闭全屏遮罩） ---------------- */
 const ForceGate = (() => {
   let pollTimer = null;
   let runTimer = null;
@@ -3458,7 +3406,7 @@ const ForceGate = (() => {
       btn.disabled = false;
       btn.textContent = "立即更新到 " + (info.target || "最新版");
     }
-    // 仅首次弹出时探测一次后台是否已有更新在跑（426 可能被高频轮询触发，避免重复请求）。
+
     if (firstShow) {
       api("/api/update/status").then((s) => { if (s && s.running) attachRun(); }).catch(() => {});
     }
@@ -3472,7 +3420,6 @@ const ForceGate = (() => {
     stopRunTimer();
   }
 
-  // 会话过期时让开遮罩，把屏幕交给登录门；重登后 poll 会重新判定。
   function dismissForAuth() {
     const mask = $f("force-mask");
     if (mask) mask.hidden = true;
@@ -3486,11 +3433,11 @@ const ForceGate = (() => {
         info = d;
         show(d);
       } else if (shown && !busy) {
-        // 版本达标（通常是更新重启后）自动解除，无需远端手动关开关。
+
         hide();
       }
     } catch {
-      // 401 已由全局处理；网络/5xx 一律 fail-open，不弹遮罩、不锁客户。
+
     }
   }
 
@@ -3527,7 +3474,7 @@ const ForceGate = (() => {
       await api("/api/update/run", { method: "POST", body: JSON.stringify({ force: !!force }) });
       attachRun();
     } catch (e) {
-      // 极端缓存不一致：后端认为已是最新但门禁仍在，兜底强制重装最新文件。
+
       if (!force && /已是最新|无需更新/.test(e.message || "")) {
         return startRun(true);
       }
@@ -3560,7 +3507,7 @@ const ForceGate = (() => {
     try {
       s = await api("/api/update/status");
     } catch {
-      return; // 重启窗口期接口不可达，等下一轮轮询。
+      return;
     }
     renderRun(s);
     if (s.running) return;
@@ -3587,7 +3534,7 @@ const ForceGate = (() => {
       try {
         await api("/api/health");
         clearInterval(healthTimer); healthTimer = null;
-        location.reload(); // 加载 d332+ 新前端；新版本 policy 判定达标后遮罩不再出现。
+        location.reload();
       } catch {
         if (n > 45) {
           clearInterval(healthTimer); healthTimer = null;
@@ -3658,7 +3605,6 @@ function bindUpdate() {
   });
 }
 
-/* ---------------- d31 意见反馈 ---------------- */
 function bindFeedback() {
   const content = $("fb-content");
   const count = $("fb-count");
@@ -3713,12 +3659,11 @@ function bindFeedback() {
   });
 }
 
-/* ---------------- 初始化 ---------------- */
 function tickClock() { $("clock").textContent = fmtClock(); }
 
 async function init() {
   renderHeroLogo();
-  renderCachedUpdateDot(); // d341：先用上次缓存点亮更新红点，解锁后再后台复查
+  renderCachedUpdateDot();
   renderWelcome();
   bindNav();
   initMobileLayout();
@@ -3735,7 +3680,7 @@ async function init() {
   bindTools();
   bindReports();
   initTerminal();
-  // 首设/登录门通过后才拉业务数据（后端 /api/* 已强制会话鉴权）。
+
   const lockReady = Lock.init();
   applyPane();
   initModalGuard();
@@ -3749,14 +3694,13 @@ async function init() {
   ensureTcCommands().catch(() => {});
   ensureAiCatalog().catch(() => {});
   await loadConfig();
-  try { initUiMode(); } catch (e) { /* 模式应用失败不阻塞 */ }
-  try { await Onboard.maybeStart(); } catch (e) { /* 向导异常不阻塞进入 */ }
+  try { initUiMode(); } catch (e) {  }
+  try { await Onboard.maybeStart(); } catch (e) {  }
   loadTasks();
   loadReports();
   loadTools();
   loadNotifyConfig().catch(() => {});
 
-  // 会话过期重新登录后，立即刷新一轮数据。
   Lock.onAuthed = () => {
     refreshUpdateDot().catch(() => {});
     loadConfig(true).catch(() => {});
@@ -3764,8 +3708,8 @@ async function init() {
     loadReports();
     loadTools();
     loadNotifyConfig().catch(() => {});
-    // 重新登录后立即复核强制更新策略（会话过期期间遮罩已让开）。
-    try { ForceGate.poll(); } catch { /* noop */ }
+
+    try { ForceGate.poll(); } catch {  }
   };
 
   setInterval(() => {
@@ -3776,7 +3720,6 @@ async function init() {
   setInterval(() => loadConfig(true), 60000);
 }
 
-/* ================= 终端工作台 ================= */
 const QUICK_GROUPS = [
   {
     title: "系统 / 网络",
@@ -3809,7 +3752,6 @@ const QUICK_GROUPS = [
   },
 ];
 
-/* 欢迎区网站风格小命令（.chip），完整分组仍在左侧面板 */
 const WELCOME_CHIPS = [
   { label: "menu 菜单", cmd: "menu" },
   { label: "help 帮助", cmd: "help" },
@@ -3826,7 +3768,6 @@ const WELCOME_CHIPS = [
   { label: "ss -tlnp", cmd: "ss -tlnp" },
 ];
 
-/* 编号主菜单：kind = url 待输入目标 / cmd 直接执行 / apt 子菜单 / view 切页 / help / menu */
 const MENU_ROOT = [
   { n: 1, name: "自动渗透测试", desc: "AI 自动打法 / 爆破专项 / 自定义向导 / 存活探测 / 端口扫描 / Web 指纹，选完只填目标即开跑", cmd: "ai", kind: "ai" },
   { n: 2, name: "内网横向渗透测试", desc: "授权内网：横向本体 / 流量嗅探抓包 / ARP 劫持中间人，均以维护列表入口主机为跳板", cmd: "intranet", kind: "submenu", view: "intranet" },
@@ -3841,7 +3782,6 @@ const MENU_ROOT = [
   { n: 0, name: "重新显示编号菜单", desc: "清屏并回到菜单", cmd: "menu", kind: "menu" },
 ];
 
-/* d358 内网横向子菜单：横向本体 + 流量嗅探 + ARP 劫持（后两者都需要二层邻接，统一以维护列表的入口主机为跳板执行） */
 const MENU_INTRANET = [
   { n: 1, name: "内网横向渗透测试", desc: "存活与端口发现 / 域与共享枚举 / 凭据复用 / 传递哈希票据 / SMB·WMI·WinRM·SSH 横向与提权", cmd: "intranet-run", kind: "agent", tag: "HOST", prompt: "内网目标 IP / 网段 CIDR / 主机名（如 192.168.1.0/24）", def: "127.0.0.1", agent: { preset: "intranet", tier: "standard" } },
   { n: 2, name: "流量嗅探 / 抓包取证", desc: "入口主机上 tcpdump / bettercap 抓包，按主机与协议落盘取证，提取明文凭据线索与会话（限时限额，结束即停）", cmd: "sniff", kind: "agent", tag: "HOST", prompt: "入口主机（维护列表已确认）或内网网段，如 172.29.0.0/24", def: "", agent: { preset: "sniff", tier: "standard" } },
@@ -3865,12 +3805,6 @@ const MENU_BRUTE = [
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
-/* d355：apt 安装统一走「先校镜像 → 再分步可见下载」。
-   d354 只做了分步可见输出，但软件源仍可能停在 tuna/http.kali.org（镜像 baked 在旧镜像里、
-   或 .env 还是旧值，OTA 不改 .env），tuna 拉 22MB Packages 能 2 分钟不动，客户看着就是“又卡住”。
-   所以命令里先自愈：源里出现 tuna/aliyun/http.kali.org 就备份后改成 USTC，再 update；
-   update 也给 120 秒上限，超时就打印说明继续用已有索引装，不让整条命令挂死。
-   用函数声明（不是 const）以便在下面 QUICK 常量里提前调用。 */
 function ptMirrorSh() {
   return 'for f in /etc/apt/sources.list.d/kali.sources /etc/apt/sources.list; do ' +
     '[ -f "$f" ] || continue; ' +
@@ -3897,7 +3831,7 @@ function ptInstallCmd(pkgs) {
   if (first) {
     parts.push(`echo "[pt] 校验：$(command -v ${first} || echo 未找到 ${first}（包名可能是别名，可在工具库刷新查看）)"`);
   }
-  // 结尾用 test 兜底退出码（不能 exit，否则外层负责打印 __PTM__ 元信息的语句会被跳过）
+
   parts.push(`test "$rc" = "0"`);
   return parts.join("; ");
 }
@@ -3909,8 +3843,6 @@ const MENU_APT = [
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
-// d42：[1] 先列出常用打法，选完只问目标即执行；完整配置走向导。
-// d315：原主菜单 [2]自定义向导 / [3]nmap / [4]whatweb / [12]爆破 全部并入本菜单。
 const MENU_AI = [
   { n: 1, name: "默认高价值打法（标准档）", desc: "最多 200 轮；SQLi/XSS/SSRF/IDOR/RCE/弱口令/JWT 等 10 项技能", cmd: "标准档", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "standard", skills: AI_DEFAULT_SKILLS } },
   { n: 2, name: "轻量侦察（quick 档）", desc: "最多 80 轮，优先侦察、指纹与漏洞验证", cmd: "轻量档", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "quick", skills: AI_DEFAULT_SKILLS } },
@@ -3980,7 +3912,7 @@ function updateTcPrompt() {
   const p = $("tc-prompt");
   if (p) {
     if (state.scanRunning) {
-      // AI 任务执行中：把常驻 shell 提示符换成明确的运行态，避免误以为已回到空闲 shell。
+
       p.textContent = "▶ AI 执行中…";
       p.classList.add("running");
     } else {
@@ -4001,7 +3933,7 @@ function tcBlock(text) { const d = el("div", "tc-block"); d.textContent = text; 
 let curOut = null;
 let curStream = null;
 function tcResetOut() { curOut = null; curStream = null; }
-// 兜底剥离 ANSI 转义（后端已过滤；AI 事件流等其他来源也可能带颜色码）。
+
 function stripAnsi(s) {
   return String(s == null ? "" : s).replace(
     /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g, ""
@@ -4025,7 +3957,6 @@ function tcEcho(cmd) {
 }
 function tcMeta(text, isErr) { return tcAppend(el("div", "tc-meta" + (isErr ? " err" : ""), text)); }
 
-// 终端内按钮复制（Clipboard API + execCommand 兜底），按钮文案短暂反馈。
 function copyPlainText(text, btn, okText) {
   const old = btn ? btn.textContent : "";
   const done = () => {
@@ -4040,7 +3971,7 @@ function copyPlainText(text, btn, okText) {
     ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand("copy"); done(); } catch { /* noop */ }
+    try { document.execCommand("copy"); done(); } catch {  }
     document.body.removeChild(ta);
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -4051,28 +3982,23 @@ function copyPlainText(text, btn, okText) {
 }
 
 function saveTcHist() {
-  try { localStorage.setItem("pt_term_hist", JSON.stringify(TC.history.slice(-200))); } catch { /* noop */ }
+  try { localStorage.setItem("pt_term_hist", JSON.stringify(TC.history.slice(-200))); } catch {  }
 }
 
-/* ================= clock 锁屏（d23） =================
- * 复刻网页端 games.js 的 ASCII 大字时钟；终端输入 clock/lock 或点「🔒 锁屏」进入。
- * 首次使用引导设置登录密码（/api/auth/setup，PBKDF2 哈希存 /data/auth.json）；
- * 点击屏幕或按任意键唤出密码框，/api/auth/verify 校验。d343 起会话 Cookie 有效时刷新直接进入，
- * 仅首次登录 / 会话失效 / 重开浏览器需密码；sessionStorage 的 pt_locked 仅作界面状态标记。 */
 const Lock = {
-  configured: null, // null=未知，true/false
-  authed: false,    // 后端会话是否有效
+  configured: null,
+  authed: false,
   locked: false,
-  mandatory: false, // 启动/过期导致的强制门：不允许取消，必须通过
-  expired: false,  // 本次解锁是否由会话过期触发（显示提示文案）
-  entryHint: "",   // d341 每次进入强制解锁时的中性提示（过期文案优先）
-  booted: false,   // 首次业务数据是否已加载（用于区分首登与过期重登）
-  needRefresh: false, // 过期/退出后重新登录，需要立即刷新一轮数据
-  mode: "idle", // idle=时钟等待唤醒 | unlock=输密码 | setup=首次设密码
+  mandatory: false,
+  expired: false,
+  entryHint: "",
+  booted: false,
+  needRefresh: false,
+  mode: "idle",
   timer: null,
-  idleTimer: null, // 密码面板闲置自动退回时钟
-  fsEntered: false, // 已成功进入元素全屏（与原站 enteredFs 对应）
-  fsRetry: null,    // 无用户手势导致全屏失败时，挂在下一次点击/按键上的重试
+  idleTimer: null,
+  fsEntered: false,
+  fsRetry: null,
   lastFocus: null,
   ready: null,
   resolveReady: null,
@@ -4088,7 +4014,6 @@ const Lock = {
     return this.ready;
   },
 
-  // 启动状态机：未设置→强制首设；未登录（无有效会话）→强制登录；会话有效→直接放行（d343 刷新不弹门）。
   async boot() {
     let st = null;
     for (let i = 0; i < 40; i++) {
@@ -4117,18 +4042,15 @@ const Lock = {
       this.expired = false;
       this.entryHint = "";
       this.show("setup");
-      // d334：首次安装由全屏向导接管（向导第 1 步即设置密码，成功后复用 Lock.close 放行）。
-      try { Onboard.start({ needPassword: true, first: true }); } catch (e) { /* 向导异常时保留旧密码卡片兜底 */ }
+
+      try { Onboard.start({ needPassword: true, first: true }); } catch (e) {  }
     } else if (!this.authed) {
       this.mandatory = true;
       this.expired = false;
       this.entryHint = "";
       this.show("unlock");
     } else {
-      // d343：会话 Cookie 有效时，刷新（F5/Ctrl+R）或同浏览器新开标签直接进入，
-      // 不再每次强制输密码。仅首次设置密码、无有效会话（完全退出浏览器后会话 Cookie
-      // 被清除、12h 空闲过期、主动退出或改密轮换）才走上面的 !authed 登录门；
-      // 页面内闲置自动锁屏与手动 clock / 🔒 锁屏仍然保留。
+
       this.mandatory = false;
       this.expired = false;
       this.entryHint = "";
@@ -4146,15 +4068,14 @@ const Lock = {
     }
     if (this.booted && this.needRefresh && this.onAuthed) {
       this.needRefresh = false;
-      try { this.onAuthed(); } catch { /* noop */ }
+      try { this.onAuthed(); } catch {  }
     }
-    // d341：每次通过密码门进入系统，立即用缓存点亮并复查更新红点。
-    try { if (typeof kickUpdateDot === "function") kickUpdateDot(); } catch { /* noop */ }
+
+    try { if (typeof kickUpdateDot === "function") kickUpdateDot(); } catch {  }
   },
 
-  // 任意 API 返回 401：统一回到登录门（去重，避免轮询反复弹）。
   handleExpired() {
-    // 首设尚未完成或状态未知时，预登录请求的 401 不切换到“登录过期”态。
+
     if (this.configured === null) return;
     if (this.configured === false) {
       if (!this.locked || this.mode !== "setup") {
@@ -4164,7 +4085,7 @@ const Lock = {
       }
       return;
     }
-    // 已停在登录门（含手动退出）时，轮询 401 不再覆盖当前提示文案。
+
     if (this.locked && this.mode === "unlock") return;
     this.authed = false;
     this.expired = true;
@@ -4173,22 +4094,21 @@ const Lock = {
     this.show("unlock");
     const err = $("lock-err");
     if (err) err.textContent = "登录已过期，请重新输入密码";
-    try { sessionStorage.setItem("pt_locked", "1"); } catch { /* noop */ }
+    try { sessionStorage.setItem("pt_locked", "1"); } catch {  }
   },
 
   async logout() {
-    try { await api("/api/auth/logout", { method: "POST" }); } catch { /* 本地仍要清门 */ }
+    try { await api("/api/auth/logout", { method: "POST" }); } catch {  }
     this.authed = false;
     this.expired = false;
     this.mandatory = true;
     this.needRefresh = true;
-    try { sessionStorage.removeItem("pt_locked"); } catch { /* noop */ }
+    try { sessionStorage.removeItem("pt_locked"); } catch {  }
     this.show("unlock");
     const err = $("lock-err");
     if (err) err.textContent = "已退出登录，请重新输入密码";
   },
 
-  // 闲置自动锁屏（分钟数存 localStorage，0=关闭）；只锁界面，扫描任务在服务端继续。
   startIdleWatch() {
     if (this.idleWatchBound) return;
     this.idleWatchBound = true;
@@ -4198,7 +4118,7 @@ const Lock = {
       document.addEventListener(ev, bump, { passive: true }));
     setInterval(() => {
       let min = 30;
-      try { min = parseInt(localStorage.getItem("pt_idle_lock_min") || "30", 10); } catch { /* noop */ }
+      try { min = parseInt(localStorage.getItem("pt_idle_lock_min") || "30", 10); } catch {  }
       if (!min || min <= 0 || this.locked || !this.authed) return;
       if (Date.now() - this.idleLast >= min * 60000) {
         this.idleLast = Date.now();
@@ -4249,9 +4169,9 @@ const Lock = {
     if (bl) bl.addEventListener("click", () => this.logout());
     const idleSel = $("set-idle-lock");
     if (idleSel) {
-      try { idleSel.value = localStorage.getItem("pt_idle_lock_min") || "30"; } catch { /* noop */ }
+      try { idleSel.value = localStorage.getItem("pt_idle_lock_min") || "30"; } catch {  }
       idleSel.addEventListener("change", () => {
-        try { localStorage.setItem("pt_idle_lock_min", idleSel.value); } catch { /* noop */ }
+        try { localStorage.setItem("pt_idle_lock_min", idleSel.value); } catch {  }
         toast(idleSel.value === "0" ? "已关闭闲置自动锁屏" : `闲置 ${idleSel.value} 分钟自动锁屏`, "ok");
       });
     }
@@ -4263,7 +4183,7 @@ const Lock = {
       try {
         const r = await api("/api/auth/status");
         this.configured = !!r.configured;
-      } catch { /* 后端不可用时仍允许进入时钟，解锁会报网络错误 */ }
+      } catch {  }
     }
     this.mandatory = false;
     this.expired = false;
@@ -4277,12 +4197,12 @@ const Lock = {
     const ov = $("lock-overlay");
     ov.hidden = false;
     document.body.classList.add("lock-active");
-    try { sessionStorage.setItem("pt_locked", "1"); } catch { /* noop */ }
+    try { sessionStorage.setItem("pt_locked", "1"); } catch {  }
     const cancel = $("lock-setup-cancel");
     if (cancel) cancel.hidden = !!this.mandatory;
     const title = $("lock-unlock-t");
     if (title) {
-      // 正常登录页不显示大标题（按需求删除“登录 soojoy-pt”）；过期 / 强制登录时给一行提示。
+
       title.textContent = this.expired
         ? "登录已过期，请重新输入密码"
         : (this.entryHint || "");
@@ -4292,12 +4212,12 @@ const Lock = {
     if (!this.timer) this.timer = setInterval(() => this.renderClock(), 1000);
     if (mode === "unlock") setTimeout(() => $("lock-pwd").focus(), 40);
     if (mode === "setup") setTimeout(() => {
-      // 安装向导接管首设时，焦点交给向导，不要抢到被盖住的 Lock 密码框。
+
       const ob = $("onboard-mask");
       if (ob && !ob.hidden) return;
       $("lock-pwd1").focus();
     }, 40);
-    // 手动时钟锁屏复刻原站自动全屏；强制登录/首设门不抢占浏览器全屏。
+
     if (!this.mandatory) this.requestFs();
   },
 
@@ -4306,12 +4226,12 @@ const Lock = {
   },
 
   requestFs() {
-    if (this.mandatory) return; // 强制登录/首设门不抢占全屏
+    if (this.mandatory) return;
     const ov = $("lock-overlay");
     if (!ov || !this.locked) return;
     if (this.fsElement() === ov) { this.fsEntered = true; return; }
     const fn = ov.requestFullscreen || ov.webkitRequestFullscreen;
-    if (!fn) return; // 不支持元素全屏的环境（如部分手机浏览器）保持页面内覆盖
+    if (!fn) return;
     try {
       const p = fn.call(ov, { navigationUI: "hide" });
       if (p && typeof p.then === "function") {
@@ -4325,8 +4245,6 @@ const Lock = {
     }
   },
 
-  // requestFullscreen 必须由用户手势触发；异步状态请求可能耗尽激活态，
-  // 失败后挂到下一次点击/按键，用户任意操作时自动补进全屏。
   armFsGesture() {
     if (this.fsRetry) return;
     const retry = () => {
@@ -4353,8 +4271,7 @@ const Lock = {
       this.renderClock();
       return;
     }
-    // 已进入过全屏、现在退出（浏览器 ESC 退出全屏等）：
-    // 与原站不同，pt 是密码锁屏，退出全屏不能解除锁定，回到时钟待机。
+
     if (this.locked && this.fsEntered) {
       this.fsEntered = false;
       this.disarmFsGesture();
@@ -4384,8 +4301,6 @@ const Lock = {
     this.renderClock();
   },
 
-  // 密码面板打开后，连续 15 秒没有输入则自动退回时钟界面；
-  // 强制首设/登录门必须停留，不自动收起。
   armIdle() {
     this.disarmIdle();
     if (this.mandatory) return;
@@ -4400,7 +4315,7 @@ const Lock = {
   },
 
   toIdle() {
-    if (this.mandatory) return; // 强制门不允许退回时钟待机
+    if (this.mandatory) return;
     this.mode = "idle";
     $("lock-pwd").value = "";
     $("lock-err").textContent = "";
@@ -4419,24 +4334,21 @@ const Lock = {
 
   onKey(e) {
     if (!this.locked) return;
-    // d344：首次安装向导 #onboard-mask 是盖在锁屏之上的独立强制流程（授权/密码/AI/邮件/白名单/模式）。
-    // 向导打开期间键盘完全交给它；否则下面的“焦点囚禁”会在 document 捕获阶段吞掉向导输入、
-    // 把焦点强抢到被盖住的 #lock-pwd1，表现为向导密码框点了也输不进字、Enter 也不跳转。
+
     const obMask = $("onboard-mask");
     if (obMask && !obMask.hidden) return;
-    // 放行浏览器组合键与功能键（Ctrl+R 刷新后锁态仍在，F12 等不拦截）
+
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (["F5", "F11", "F12"].includes(e.key)) return;
 
     if (this.mode === "idle") {
       e.preventDefault();
       e.stopPropagation();
-      // 仅 ESC 唤出密码框；其他按键不响应（点击屏幕同样可以）
+
       if (e.key === "Escape") this.revealUnlock();
       return;
     }
 
-    // 面板打开时 ESC 返回时钟；强制门（首设/登录过期）不允许收起表单。
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -4548,7 +4460,7 @@ const Lock = {
       p1.value = "";
       p2.value = "";
       toast("登录密码已设置", "ok");
-      if (!fromSettings) this.close(true); // 首次设置完成，直接进入控制台
+      if (!fromSettings) this.close(true);
     } catch (e) {
       err.textContent = e.message || "设置失败";
       this.shake(box);
@@ -4622,11 +4534,11 @@ const Lock = {
       try {
         const ex = document.exitFullscreen || document.webkitExitFullscreen;
         if (ex) ex.call(document);
-      } catch { /* noop */ }
+      } catch {  }
     }
     $("lock-overlay").hidden = true;
     document.body.classList.remove("lock-active");
-    try { sessionStorage.removeItem("pt_locked"); } catch { /* noop */ }
+    try { sessionStorage.removeItem("pt_locked"); } catch {  }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -4637,14 +4549,14 @@ const Lock = {
     const ov = $("lock-overlay");
     if (lf && lf !== document.body && lf !== document.documentElement
         && typeof lf.focus === "function" && !ov.contains(lf)) {
-      try { lf.focus(); } catch { /* noop */ }
+      try { lf.focus(); } catch {  }
     } else {
       const ti = $("tc-input");
       if (ti) ti.focus();
     }
     this.finishGate();
     if (!quiet) {
-      try { tcSys("🔓 密码正确，已解锁。"); } catch { /* noop */ }
+      try { tcSys("🔓 密码正确，已解锁。"); } catch {  }
     }
   },
 
@@ -4663,7 +4575,7 @@ const Lock = {
     pre.textContent = window.clockGlyphs(hh + ":" + mm + ":" + ss, f);
     const cols = 6 * (f.num[0].length / 10) + 2 * f.colon[0].length;
     const rows = f.num.length;
-    // 与原站 games.js clock 完全一致的字号公式；面板打开时为其预留高度，避免溢出。
+
     const pad = big ? 8 : 12;
     const panel = this.mode === "unlock" ? $("lock-unlock")
       : this.mode === "setup" ? $("lock-setup") : null;
@@ -4678,10 +4590,6 @@ const Lock = {
   },
 };
 
-/* ================= d34 全模块终端命令化（TCM） =================
- * 导航按钮 = 在主终端执行命令；状态/渗透/任务/工具/报告/设置全部在终端内完成，
- * 复杂配置走交互式向导（select/confirm/text/password/multiline），报告新标签打开。
- * 视觉与交互对齐 https://www.soojoy.net/ 主页：输出行 + 输入行 + 底部胶囊。 */
 const APP_VERSION = "20261230d348";
 const DEFAULT_CHIPS = [
   { t: "状态", cmd: "status" },
@@ -4694,9 +4602,9 @@ const DEFAULT_CHIPS = [
   { t: "帮助", cmd: "help" },
   { t: "清屏", cmd: "clear" },
 ];
-/* d36 工具示例库：bin -> [[命令, 中文说明], ...]，<目标>/<文件> 为需替换的占位符 */
+
 const TOOL_EXAMPLES = {
-  /* 信息收集 */
+
   nmap: [
     [`nmap -sV -Pn <目标>`, `端口与服务版本扫描，-Pn 跳过主机存活探测`],
     [`nmap -sC -sV -oN nmap.txt <目标>`, `默认 NSE 脚本加版本探测，结果存 nmap.txt`],
@@ -4742,7 +4650,7 @@ const TOOL_EXAMPLES = {
     [`traceroute <目标>`, `追踪到目标的路由跳数与延迟`],
     [`mtr -rwzbc 100 <目标>`, `连续探测并统计每跳丢包（mtr 未装可先 apt install mtr）`],
   ],
-  /* Web 扫描与利用 */
+
   ffuf: [
     [`ffuf -u https://<目标>/FUZZ -w /usr/share/wordlists/dirb/common.txt -mc 200,301,403`, `目录爆破，FUZZ 为字典占位，只看 200/301/403`],
     [`ffuf -u https://<目标>/FUZZ -w words.txt -H "Host: FUZZ.<域名>"`, `虚拟主机爆破，Host 头随字典变化`],
@@ -4798,7 +4706,7 @@ const TOOL_EXAMPLES = {
     [`wpscan --url https://<目标> --enumerate u,ap,t`, `枚举 WordPress 用户、插件、主题`],
     [`wpscan --url <URL> -U users.txt -P /usr/share/wordlists/rockyou.txt`, `对后台做字典爆破（需授权）`],
   ],
-  /* 口令与哈希 */
+
   hydra: [
     [`hydra -l admin -P /usr/share/wordlists/rockyou.txt ssh://<目标>`, `SSH 单用户字典爆破`],
     [`hydra -L users.txt -P pass.txt ftp://<目标>`, `FTP 用户名字典加密码字典`],
@@ -4828,7 +4736,7 @@ const TOOL_EXAMPLES = {
     [`crunch 6 8 -t abc123@@@ -o dict.txt`, `生成 6 到 8 位、前缀 abc123 的字典`],
     [`crunch 8 8 -t ?l?l?l?l?d?d?d?d -o mask.txt`, `生成 4 字母加 4 数字的 8 位字典`],
   ],
-  /* 漏洞利用与检索 */
+
   searchsploit: [
     [`searchsploit <软件名>`, `在本地 Exploit-DB 检索漏洞利用`],
     [`searchsploit -m <编号>`, `把对应 exploit 复制到当前目录`],
@@ -4837,7 +4745,7 @@ const TOOL_EXAMPLES = {
     [`msfconsole -q`, `进入 Metasploit 控制台（search/use/set RHOSTS/exploit）`],
     [`msfconsole -q -x "search eternalblue; exit"`, `非交互执行搜索后退出`],
   ],
-  /* 后渗透与运维 */
+
   nc: [
     [`nc -lvnp 4444`, `本机监听 4444 端口，等待反弹 shell`],
     [`nc <目标> 80`, `连接目标 80 端口，可手工输入 HTTP 请求`],
@@ -4880,7 +4788,7 @@ const TOOL_EXAMPLES = {
     [`wget -c https://<目标>/file.zip`, `断点续传下载文件`],
     [`wget -r -np -nH https://<目标>/path/`, `镜像下载某个目录（不爬父目录）`],
   ],
-  /* 无线与抓包 */
+
   "aircrack-ng": [
     [`airmon-ng start wlan0`, `把无线网卡切到监听模式（需支持监听的网卡）`],
     [`airodump-ng wlan0mon`, `扫描 AP 与客户端，抓握手包`],
@@ -4893,7 +4801,7 @@ const TOOL_EXAMPLES = {
     [`tshark -i eth0 -c 100`, `在 eth0 抓 100 个包后退出`],
     [`tshark -r capture.pcap -Y "http.request" -T fields -e http.host`, `从 pcap 中提取 HTTP 访问的主机名`],
   ],
-  /* 基础与系统 */
+
   ping: [
     [`ping -c 4 <目标>`, `发送 4 个 ICMP 包测试连通性`],
   ],
@@ -4922,9 +4830,197 @@ const TOOL_EXAMPLES = {
   ],
 };
 
+let kbPoll = null;
+
+function kbNum(n) {
+  const v = Number(n);
+  if (!v) return "0";
+  return v >= 10000 ? (v / 10000).toFixed(1) + " 万" : v.toLocaleString("en-US");
+}
+
+function kbTaskDetail(t) {
+  const d = t.live || {};
+  const det = t.detail || {};
+  if (t.id === "payload") {
+    const tpl = det.templates != null ? det.templates : d.templates;
+    const ver = det.nuclei_version || "";
+    const m = /v?\d+\.\d+\.\d+/.exec(String(ver));
+    const parts = [];
+    if (m) parts.push("nuclei " + m[0]);
+    if (tpl != null) parts.push("模板 " + kbNum(tpl) + " 条");
+    if (det.templates_date) parts.push("模板更新 " + det.templates_date);
+    if (det.exploitdb) parts.push("ExploitDB " + det.exploitdb);
+    return parts.join(" · ") || "尚未采集到版本信息";
+  }
+  if (t.id === "skills") {
+    const total = (d.total != null ? d.total : det.total) || 0;
+    return total ? `${kbNum(total)} 个技能（内置 ${kbNum(d.builtin || 0)} / 上传 ${kbNum(d.custom || 0)}）`
+                 : "技能库为空，点「更新」导入";
+  }
+  if (t.id === "hexbrain") {
+    const reports = d.reports || det.reports;
+    const cves = d.cves || det.cves;
+    if (!d.installed) return "未安装（下载包 126.5MB，按需安装）";
+    const parts = [];
+    if (reports) parts.push("报告 " + kbNum(reports) + " 篇");
+    if (cves) parts.push("CVE " + kbNum(cves) + " 条");
+    if (d.fetched_at) parts.push("下载于 " + String(d.fetched_at).slice(0, 10));
+    return parts.join(" · ") || "已安装";
+  }
+  if (t.id === "cve") {
+    if (!d.installed) return "未安装，点「更新」从站点拉取";
+    return `版本 ${d.version || "未知"} · ${kbNum(d.count)} 条 CVE`;
+  }
+  if (t.id === "honeypot") {
+    if (!d.installed) return "未安装，点「更新」从 GitHub 拉取";
+    return `${kbNum(d.count)} 个签名 / ${kbNum(d.families)} 个家族 · 版本 ${d.version || "—"}`;
+  }
+  return "";
+}
+
+function renderKbStats(data) {
+  if (!$("kb-rows")) return;
+  $("kb-updated").textContent = data.updated_at_str || "—";
+  $("kb-next").textContent = data.next_run_str || "—";
+  $("kb-state").textContent = data.running && data.running.length
+    ? "更新中：" + data.running.join("、")
+    : (data.auto ? "自动周更已开启" : "自动周更已关闭");
+  const box = $("kb-rows");
+  box.innerHTML = "";
+  (data.tasks || []).forEach((t) => {
+    const row = el("div", "notify-log-row");
+    const left = el("div", "nl-main");
+    const title = el("div", "nl-title");
+    title.appendChild(el("b", "", t.name));
+    const okTag = el("span", "tc-tag " + (t.running ? "run" : (t.ok ? "ok" : (t.at ? "err" : "off"))),
+      t.running ? "更新中" : (t.ok ? "正常" : (t.at ? "失败" : "未更新")));
+    title.appendChild(okTag);
+    left.appendChild(title);
+    left.appendChild(el("div", "nl-meta", kbTaskDetail(t)));
+    const meta2 = [];
+    if (t.at_str) meta2.push("上次更新 " + t.at_str);
+    else meta2.push("从未更新");
+    if (t.duration) meta2.push("耗时 " + t.duration + "s");
+    if (t.error) meta2.push("失败原因：" + t.error.slice(0, 180));
+    left.appendChild(el("div", "nl-meta" + (t.error ? " err" : ""), meta2.join(" · ")));
+    row.appendChild(left);
+    const acts = el("div", "nl-acts");
+    const b = el("button", "mini", t.running ? "更新中…" : "更新");
+    b.type = "button";
+    b.disabled = !!t.running;
+    b.addEventListener("click", () => kbUpdate(t.id, t.id === "hexbrain"));
+    acts.appendChild(b);
+    row.appendChild(acts);
+    box.appendChild(row);
+  });
+  if (!(data.tasks || []).length) box.appendChild(el("div", "empty", "暂无数据"));
+}
+
+async function loadKbView() {
+  if (!$("kb-rows")) return;
+  try {
+    const d = await api("/api/kb/stats");
+    renderKbStats(d);
+    $("kb-err").textContent = "";
+    if (d.running && d.running.length) {
+      if (!kbPoll) kbPoll = setInterval(loadKbView, 4000);
+    } else if (kbPoll) {
+      clearInterval(kbPoll); kbPoll = null;
+    }
+  } catch (e) {
+    $("kb-err").textContent = "读取失败：" + e.message;
+  }
+}
+
+async function kbUpdate(task, force = false) {
+  const err = $("kb-err");
+  if (err) err.textContent = "";
+  try {
+    await api("/api/kb/update", {
+      method: "POST",
+      body: JSON.stringify({ task: task || "all", force: !!force }),
+    });
+    toast("已开始更新：" + (task === "all" ? "全部" : task), "ok");
+    setTimeout(loadKbView, 800);
+  } catch (e) {
+    if (err) err.textContent = "启动更新失败：" + e.message;
+    else toast("启动更新失败：" + e.message, "err");
+  }
+}
+
+async function loadKbDrafts() {
+  const box = $("kb-drafts");
+  if (!box) return;
+  try {
+    const d = await api("/api/skill-drafts");
+    box.innerHTML = "";
+    if (!d.items || !d.items.length) {
+      box.appendChild(el("div", "empty", d.enabled ? "暂无草稿（任务结束后会自动生成）" : "草稿功能已关闭"));
+      return;
+    }
+    d.items.forEach((it) => {
+      const row = el("div", "notify-log-row");
+      const left = el("div", "nl-main");
+      const title = el("div", "nl-title");
+      title.appendChild(el("b", "", it.title || it.slug));
+      title.appendChild(el("span", "tc-tag off", it.lines + " 行"));
+      left.appendChild(title);
+      left.appendChild(el("div", "nl-meta", (it.desc || "").slice(0, 160)));
+      left.appendChild(el("div", "nl-meta", `${it.created_str} · 目标 ${it.target || "—"} · ${it.tid || ""}`));
+      row.appendChild(left);
+      const acts = el("div", "nl-acts");
+      const okBtn = el("button", "mini primary", "通过");
+      okBtn.type = "button";
+      okBtn.addEventListener("click", async () => {
+        okBtn.disabled = true;
+        try {
+          const r = await api("/api/skill-drafts/approve", {
+            method: "POST", body: JSON.stringify({ slug: it.slug }),
+          });
+          toast(r.ok ? "已入库：" + it.title : (r.error || "入库失败"), r.ok ? "ok" : "err");
+          loadKbDrafts(); loadKbView();
+        } catch (e) { toast("入库失败：" + e.message, "err"); okBtn.disabled = false; }
+      });
+      const noBtn = el("button", "mini", "忽略");
+      noBtn.type = "button";
+      noBtn.addEventListener("click", async () => {
+        noBtn.disabled = true;
+        try {
+          await api("/api/skill-drafts/reject", {
+            method: "POST", body: JSON.stringify({ slug: it.slug }),
+          });
+          toast("已忽略", "ok");
+          loadKbDrafts();
+        } catch (e) { toast("操作失败：" + e.message, "err"); noBtn.disabled = false; }
+      });
+      acts.appendChild(okBtn);
+      acts.appendChild(noBtn);
+      row.appendChild(acts);
+      box.appendChild(row);
+    });
+  } catch (e) {
+    box.innerHTML = "";
+    box.appendChild(el("div", "empty", "读取草稿失败：" + e.message));
+  }
+}
+
+function initKbView() {
+  const bind = (id, fn) => {
+    const b = $(id);
+    if (!b || b.dataset.bound) return;
+    b.dataset.bound = "1";
+    b.addEventListener("click", fn);
+  };
+  bind("kb-refresh", () => loadKbView());
+  bind("btn-kb-all", () => kbUpdate("all", false));
+  bind("btn-kb-hex", () => kbUpdate("hexbrain", true));
+  bind("kb-draft-refresh", () => loadKbDrafts());
+  loadKbView();
+  loadKbDrafts();
+}
+
 const TCM = {
-  wz: null,        // 交互式向导状态
-  pick: null,      // 编号列表选择 {items,onPick}
+  pick: null,
   chipsBar: null,
   VIEW_CMD: {
     dash: "status", scan: "ai", intranet: "intranet", hosts: "hosts", tasks: "tasks", tools: "tools", proxy: "proxy",
@@ -4933,7 +5029,6 @@ const TCM = {
     donate: "donate", md5: "md5",
   },
 
-  /* ---------- 基础输出 ---------- */
   section(title, sub) {
     const d = el("div", "tc-section");
     d.appendChild(el("span", "ts-title", title));
@@ -4977,7 +5072,6 @@ const TCM = {
     return tcAppend(row);
   },
 
-  /* ---------- 底部胶囊 ---------- */
   init() {
     this.chipsBar = $("tc-chips");
     this.defaultChips();
@@ -5002,7 +5096,6 @@ const TCM = {
   },
   defaultChips() { this.setChips(DEFAULT_CHIPS); },
 
-  /* ---------- 编号列表选择 ---------- */
   setPick(items, onPick) { this.pick = { items, onPick }; },
   clearPick() { this.pick = null; },
   pickDigit(n) {
@@ -5035,7 +5128,6 @@ const TCM = {
     this.setChips(items.filter((i) => i.n <= 9).map((i) => ({ t: i.n + " " + i.name, fn: i.run })));
   },
 
-  /* ---------- 交互式向导 ---------- */
   wzStart(o) {
     this.clearPick();
     this.wz = Object.assign({ idx: 0, answers: {}, buf: [] }, o);
@@ -5053,7 +5145,7 @@ const TCM = {
     if (!w) return;
     const s = this.wzStep();
     if (!s) { this.wzAdvance(); return; }
-    // 已翻过的选项组禁用，避免点历史选项误答当前步骤。
+
     document.querySelectorAll(".tc-wz-opts").forEach((box) => {
       if (!box.dataset.active) box.querySelectorAll("button").forEach((b) => { b.disabled = true; b.classList.add("is-done"); });
     });
@@ -5164,7 +5256,7 @@ const TCM = {
       this.restoreInput();
       this.defaultChips();
       updateTcPrompt();
-      // d42：最后一步用鼠标点选后，选项按钮被移除，补焦以便继续输入/中断。
+
       setTimeout(focusTcInput, 0);
       Promise.resolve(done ? done(w.answers) : null).catch((e) => this.err("操作失败：" + (e.message || e)));
     } else {
@@ -5202,7 +5294,6 @@ const TCM = {
     });
   },
 
-  /* ---------- 路由 ---------- */
   handle(raw) {
     const line = (raw || "").trim();
     if (!line) return false;
@@ -5219,6 +5310,7 @@ const TCM = {
       "使用说明": "help", "帮助": "help", "说明": "help", "指南": "help",
       "设置": "settings", "配置": "settings",
       "邮件": "mail", "电话": "call", "更新": "update", "反馈": "feedback",
+      "知识库": "kb", "技能库": "kb", "payload": "kb", "指纹": "kb", "蜜罐指纹": "kb", "案例库": "kb",
       "白名单": "allow", "密码": "passwd",
       "md5破解": "md5", "md5反查": "md5", "破解md5": "md5", "哈希破解": "md5", "hash破解": "md5",
       "打赏": "donate", "赞助": "donate", "赞赏": "donate", "支持作者": "donate",
@@ -5241,7 +5333,7 @@ const TCM = {
       }
       case "help": case "guide": openHelpView(); return true;
       case "scan": this.cmdScan(args); return true;
-      // d42/d315：裸 ai 先出 AI 子菜单（像爆破专项一样自己选）；带 URL 仍直接开跑。
+
       case "ai":
         if (args.length) this.cmdScan(args);
         else printTcMenu("ai");
@@ -5255,6 +5347,7 @@ const TCM = {
       case "mail": this.wizMail(); return true;
       case "call": case "phone": this.wizCall(); return true;
       case "update": case "upgrade": this.cmdUpdate(args); return true;
+      case "kb": this.cmdKb(args); return true;
       case "feedback": case "fb": this.wizFeedback(); return true;
       case "allow": case "whitelist": this.cmdAllow(args); return true;
       case "passwd": case "password": this.wizPasswd(); return true;
@@ -5276,7 +5369,7 @@ const TCM = {
     if (sub === "refresh" || sub === "free") return ProxyView.refreshFree();
     ProxyView.open();
   },
-  // ---- d357：Metasploit（msfrpcd RPC）终端入口，和 AI 的 msf_* 工具共用后端实现 ----
+
   async msfTool(name, args) {
     try {
       const r = await api("/api/msf/tool", { method: "POST", body: JSON.stringify({ name, args: args || {} }) });
@@ -5379,7 +5472,7 @@ const TCM = {
     }
     tcSys("msf 子命令：status | search <词> | info <模块> | check <模块> RHOSTS=.. | run <模块> RHOSTS=.. | sessions | shell <ID> <命令> | listener <payload> LHOST=.. | console <命令>");
   },
-  // ---- d358：漏洞台账 / 资产覆盖（AI 用 record_finding 落账，这里人工查看与复测） ----
+
   async cmdFindings(args) {
     const a = (args || []).map((x) => String(x));
     const sub = (a.shift() || "").toLowerCase();
@@ -5459,8 +5552,7 @@ const TCM = {
     closeOverlays();
     setNavActive(v);
     if (v === "terminal") {
-      // 从问答/主机等弹层返回：只关弹层、保留终端输出；已在终端且有命令输出时再点“终端”，
-      // 等同于点“主终端”主页按钮，清屏并恢复 logo + 根菜单，避免用户停在结果页回不去。
+
       const hadOverlay = document.body.classList.contains("overlay-open") ||
         (state.overlayStack && state.overlayStack.length > 0);
       if (!hadOverlay && !$("tc-welcome")) { goTcHome(); return; }
@@ -5471,10 +5563,9 @@ const TCM = {
       }, 30);
       return;
     }
-    // d359：每个有独立页面（section#view-xxx）的导航按钮，点击直接开交互页（透明叠在主站 GIF 上），
-    // 不再把菜单塞进终端；终端里手动输入的同类命令（tasks/reports/settings…）功能完全保留。
+
     if ($("view-" + v) && v !== "terminal") { renderOverlay(v); return; }
-    // 只读问答是独立页面：不占终端、不受扫描任务运行态（TC.running）阻塞，也不在终端回显命令。
+
     if (v === "proxy") { renderOverlay("proxy"); return; }
     if (v === "ask") { renderOverlay("ask"); return; }
     if (v === "hosts") { renderOverlay("hosts"); return; }
@@ -5484,7 +5575,6 @@ const TCM = {
     if (c) tcExecute(c);
   },
 
-  /* ---------- MD5 在线反查（后端代理 www.soojoy.net/tools/md5/api.php） ---------- */
   async cmdMd5(args) {
     let h = (args || []).join(" ").trim();
     const eq = h.match(/^md5\s*=\s*(.+)$/i);
@@ -5602,7 +5692,6 @@ const TCM = {
     tcAppend(a);
   },
 
-  /* 未命中：1:1 对齐网页版 /tools/md5/ 的“留邮箱 → 后台爆破 → 队列轮询”交互。 */
   md5MissPanel(h, d) {
     const wrap = el("div", "tc-md5-miss");
     wrap.appendChild(el("div", "tmm-warn", "远端缓存里没有这个值，已经准备好转后台继续算。"));
@@ -5614,7 +5703,7 @@ const TCM = {
       wrap.appendChild(el("div", "tmm-hint",
         "要不要留个邮箱，让后台继续跑？查到了会发邮件通知你，没查到也会告诉你。"));
       const form = el("form", "tmm-notify");
-      form.noValidate = true; // 用终端内自定义校验（红框 + 错误行），不弹浏览器原生气泡
+      form.noValidate = true;
       const email = document.createElement("input");
       email.type = "email";
       email.className = "tmm-email";
@@ -5757,7 +5846,6 @@ const TCM = {
     timer = setInterval(tick, 4000);
   },
 
-  /* ---------- 打赏：对齐线上终端 s 命令，在输出流并排打印微信 / 支付宝二维码 ---------- */
   cmdDonate() {
     const wrap = el("div", "tc-qr-wrap");
 
@@ -5805,7 +5893,6 @@ const TCM = {
     this.defaultChips();
   },
 
-  /* ---------- 状态总览 ---------- */
   async cmdStatus() {
     this.section("STATUS", "系统状态总览");
     const [cR, tR, kR, rR] = await Promise.allSettled([
@@ -5837,7 +5924,6 @@ const TCM = {
     this.defaultChips();
   },
 
-  /* ---------- 任务 ---------- */
   async fetchTasks() {
     const r = await api("/api/tasks");
     state.tasks = r.tasks || [];
@@ -5884,7 +5970,7 @@ const TCM = {
   },
   async taskDetail(key) {
     let tasks = state.tasks || [];
-    if (!tasks.length) { try { tasks = await this.fetchTasks(); } catch { /* ignore */ } }
+    if (!tasks.length) { try { tasks = await this.fetchTasks(); } catch {  } }
     let t = /^\d+$/.test(String(key)) ? tasks[Number(key) - 1] : tasks.find((x) => x.id === key);
     if (!t) { this.err("找不到任务：" + key); return; }
     state.taskId = t.id;
@@ -5974,7 +6060,6 @@ const TCM = {
     document.body.appendChild(a); a.click(); a.remove();
   },
 
-  /* ---------- 工具 ---------- */
   async cmdTools(args) {
     if (args[0]) {
       const a = String(args[0]).toLowerCase();
@@ -5990,8 +6075,7 @@ const TCM = {
       this.err("没找到工具「" + args[0] + "」，输入 tools 查看 7 类 56 个工具；tools install <包名> 可安装。");
       return;
     }
-    // 原主菜单「安装 Kali 工具」(MENU_APT) 合并进工具库：常用跨分类组合一键安装。
-    // 用不带编号的操作行，避免占用下方分类的数字序号（分类仍从 1 开始，toolsCat 按下标取）。
+
     this.section("TOOLS · 常用一键安装", "常用组合点击即装；下方按 7 大分类浏览 / 安装 / 运行，也可 tools install <包名>");
     MENU_APT.filter((it) => it.n !== 0).forEach((it) => {
       this.row2({
@@ -6165,7 +6249,6 @@ const TCM = {
     toast("已填入 " + bin + "，补充参数后回车执行", "info", 2600);
   },
 
-  /* ---------- 报告 ---------- */
   async cmdReports(args) {
     if (args[0] === "open") return this.openByIndex(Number(args[1]));
     if (args[0] === "md") return this.downloadByIndex(Number(args[1]), "md");
@@ -6216,7 +6299,6 @@ const TCM = {
     this.downloadUrl(fmt === "md" ? rp.md_url : rp.html_url);
   },
 
-  /* ---------- AI 渗透向导 ---------- */
   async cmdScan(args) {
     if (args.length) {
       const target = args.join(" ");
@@ -6295,7 +6377,6 @@ const TCM = {
     });
   },
 
-  /* ---------- 设置总菜单 ---------- */
   cmdSettings(args) {
     const sub = args[0] ? args[0].toLowerCase() : "";
     const map = {
@@ -6305,8 +6386,7 @@ const TCM = {
       passwd: () => this.wizPasswd(), password: () => this.wizPasswd(),
     };
     if (map[sub]) return map[sub]();
-    // d355：设置菜单里直接标出「有新版本」，并给一行可照做的引导。
-    // 之前只有左侧导航/设置卡片上有个红点，进到终端菜单这一步看不出哪个入口能升级。
+
     const _upd = readUpdateDotCache() || {};
     const hasUpd = !!(_upd.on && _upd.latest);
     this.actionMenu("SETTINGS 设置 · 输序号或点行", [
@@ -6384,7 +6464,7 @@ const TCM = {
         if (a.act === "list") { this.kv([["白名单", cur.join("、") || "(空)"]]); return; }
         const items = String(a.items || "").split(/[\s,，;；]+/).filter(Boolean);
         if (a.act === "add") {
-          // 追加时默认自动关联全部子域与同 C 段旁站。
+
           try {
             const r = await expandAllowlist(items.join("\n"), { subdomains: true, c_segment: true });
             this.ok("智能添加完成：共 " + r.allowlist.length + " 项，新增 " + (r.added || []).length + " 项");
@@ -6419,7 +6499,7 @@ const TCM = {
     const cur = (cfg.settings.allowlist || []).slice();
 
     if (act === "add") {
-      // 默认自动关联全部子域与同 C 段旁站；--no-sub / --no-c 可关闭。
+
       const flags = new Set(rawItems.filter((x) => x.startsWith("--")));
       const targets = rawItems.filter((x) => !x.startsWith("--"));
       if (!targets.length) { this.err("请提供目标，如 allow add example.com"); return; }
@@ -6566,12 +6646,48 @@ const TCM = {
       },
     });
   },
+  async cmdKb(args) {
+    const sub = (args[0] || "").toLowerCase();
+    if (sub === "update" || sub === "up" || sub === "更新") {
+      const task = (args[1] || "all").toLowerCase();
+      try {
+        const r = await api("/api/kb/update", {
+          method: "POST", body: JSON.stringify({ task, force: task === "hexbrain" }),
+        });
+        this.ok("已在后台开始更新：" + (r.started || task) + "（前台继续，完成后本页 / knowledge 页可看结果）");
+      } catch (e) { this.err("启动更新失败：" + e.message); }
+      return;
+    }
+    this.section("KB", "知识库与 payload");
+    let d = null;
+    try { d = await api("/api/kb/stats"); } catch (e) { this.err("读取失败：" + e.message); return; }
+    this.kv([
+      ["上次更新", d.updated_at_str || "-"],
+      ["下次自动更新", d.next_run_str || "-"],
+      ["自动周更", d.auto ? "开启" : "关闭"],
+    ]);
+    (d.tasks || []).forEach((t) => {
+      this.row2({
+        title: t.name,
+        tagText: t.running ? "更新中" : (t.ok ? "正常" : (t.at ? "失败" : "未更新")),
+        tagCls: t.running ? "run" : (t.ok ? "ok" : (t.at ? "err" : "off")),
+        meta: [kbTaskDetail(t), t.at_str ? "上次 " + t.at_str : "", t.error ? "失败：" + t.error.slice(0, 120) : ""]
+          .filter(Boolean).join(" · "),
+        actions: [{ label: "更新", onClick: () => kbUpdate(t.id, t.id === "hexbrain") }],
+      });
+    });
+    try {
+      const dr = await api("/api/skill-drafts");
+      tcSys(`技能草稿待审核 ${dr.total || 0} 份（通过后才进检索库）。`);
+    } catch {  }
+    tcSys("子命令：kb update [payload|skills|hexbrain|cve|honeypot|all]；也可以打开「设置 → 知识库与 payload」页操作。");
+  },
   async cmdUpdate(args) {
     if (args[0] === "now" || args[0] === "force") return this.runUpdate(args[0] === "force");
     if (args[0] === "backups" || args[0] === "rollback") return this.updateBackups(args[1]);
     this.section("UPDATE", "系统更新");
     let st = null;
-    try { st = await api("/api/update/status"); } catch { /* 重启窗口 */ }
+    try { st = await api("/api/update/status"); } catch {  }
     const d = await api("/api/update/check").catch((e) => ({ ok: false, error: e.message }));
     this._upAhead = !!(d && d.ahead);
     if (!d.ok) {
@@ -6748,7 +6864,7 @@ const TCM = {
         ],
       }],
       onDone: async (a) => {
-        try { localStorage.setItem("pt_idle_lock_min", a.min); } catch { /* noop */ }
+        try { localStorage.setItem("pt_idle_lock_min", a.min); } catch {  }
         this.ok(a.min === "0" ? "已关闭闲置自动锁屏。" : "已设置：无操作 " + a.min + " 分钟后自动锁屏。");
       },
     });
@@ -6769,7 +6885,7 @@ function handleBuiltin(cmd) {
   }
   let m = cmd.match(/^scan\s+(.+)$/i);
   if (m) {
-    // d33：带目标直接在终端启动，过程打印回终端，不弹扫描页。
+
     $("scan-url").value = m[1].trim();
     toast("已填入目标，开始自动渗透测试（默认打法，目标需在白名单内）。", "info", 5200);
     startAiScan();
@@ -6795,19 +6911,17 @@ function setTcRunningUI(run) {
   $("tc-stop").disabled = !run;
   $("tc-run").disabled = run;
   $("tc-state").textContent = run ? "执行中…" : "";
-  try { updateTcPrompt(); } catch { /* 提示符尚未就绪时忽略 */ }
+  try { updateTcPrompt(); } catch {  }
 }
 
-// d41：点左侧导航/编号菜单/胶囊等按钮后，焦点统一回到终端输入框。
-// 内置命令在 tcExecute 内提前 return、不走 shell 的 finally 聚焦，故在此统一补焦。
 function focusTcInput() {
   const inp = $("tc-input");
   if (!inp || inp.disabled) return;
   const lock = $("lock-overlay");
-  if (lock && !lock.hidden && getComputedStyle(lock).display !== "none") return; // 锁屏时由密码框接管
+  if (lock && !lock.hidden && getComputedStyle(lock).display !== "none") return;
   const ov = document.querySelector(".view.overlay-layer");
   const ae = document.activeElement;
-  if (ov && ae && ov.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return; // 旧弹层表单不抢焦
+  if (ov && ae && ov.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
   try { inp.focus({ preventScroll: true }); } catch { inp.focus(); }
 }
 
@@ -6865,8 +6979,8 @@ async function tcExecute(raw) {
     });
     if (!resp.ok) {
       let msg = "HTTP " + resp.status;
-      try { const j = await resp.json(); msg = j.error || msg; } catch { /* noop */ }
-      if (resp.status === 401) { try { Lock.handleExpired(); } catch { /* noop */ } }
+      try { const j = await resp.json(); msg = j.error || msg; } catch {  }
+      if (resp.status === 401) { try { Lock.handleExpired(); } catch {  } }
       tcBlock((resp.status === 403 ? "⛔ 安全拦截：" : "✗ ") + msg);
       return;
     }
@@ -6918,21 +7032,20 @@ async function tcExecute(raw) {
 }
 
 async function tcStop() {
-  // d33：AI 渗透任务在终端打印时，中断按钮走任务停止接口（终态事件会复位 UI）。
+
   if (state.scanRunning && state.scanTid) {
     $("tc-state").textContent = "正在停止 AI 任务…";
     try { await api("/api/tasks/" + state.scanTid + "/stop", { method: "POST" }); }
-    catch { /* 停止尽力而为 */ }
+    catch {  }
     return;
   }
   if (!TC.running) return;
   TC.stopping = true;
   $("tc-state").textContent = "正在中断…";
   try { await api("/api/terminal/stop", { method: "POST", body: JSON.stringify({ sid: TC.sid }) }); }
-  catch { /* 中断尽力而为 */ }
+  catch {  }
 }
 
-/* ---------------- 自动补全 ---------------- */
 async function ensureTcCommands() {
   if (TC.commands) return TC.commands;
   try { TC.commands = await api("/api/terminal/commands"); }
@@ -7069,7 +7182,7 @@ async function onTab() {
     const shown = items.slice(0, 60);
     const same = TC.comp.open && TC.comp.items.length === shown.length &&
       shown.every((it, i) => it.value === TC.comp.items[i].value);
-    if (same) setCompActive(TC.comp.active + 1); // 连续 Tab 在候选间循环
+    if (same) setCompActive(TC.comp.active + 1);
     else { renderComp(shown); setCompActive(0); }
   }
 }
@@ -7118,13 +7231,12 @@ function onTcKey(e) {
   }
   if (e.ctrlKey && e.key.toLowerCase() === "l") { e.preventDefault(); tcClearAll(); return; }
   if (e.ctrlKey && e.key.toLowerCase() === "c") {
-    if (input.selectionStart !== input.selectionEnd) return; // 有选中文字时允许复制
+    if (input.selectionStart !== input.selectionEnd) return;
     if (TC.running) { e.preventDefault(); tcStop(); }
     else { input.value = ""; closeComp(); }
   }
 }
 
-/* ---------------- 编号菜单 / URL 补全 / 内联提交 ---------------- */
 function hostOnly(v) {
   const s = String(v || "").trim();
   try { const u = new URL(/^https?:\/\//i.test(s) ? s : "http://" + s); return u.hostname || s; }
@@ -7139,7 +7251,7 @@ function dismissWelcome() { const w = $("tc-welcome"); if (w) w.remove(); }
 function buildMenuEl(items, title) {
   const wrap = el("div", "tc-menu");
   if (title) wrap.appendChild(el("div", "tm-title-h", title));
-  // d355：根菜单「设置」行也标“有新版本”，客户在首页就能看到该点哪一项。
+
   const _u = (typeof readUpdateDotCache === "function" && readUpdateDotCache()) || {};
   const updTag = _u.on && _u.latest ? "有新版本 " + _u.latest : "";
   items.forEach((it) => {
@@ -7155,7 +7267,7 @@ function buildMenuEl(items, title) {
     row.title = it.run || it.cmd || "";
     row.addEventListener("click", () => {
       selectMenuItem(it.n);
-      // d42：点击后按钮可能被移除（子菜单重绘/清屏），统一补焦，保证能直接继续输序号。
+
       setTimeout(focusTcInput, 0);
     });
     wrap.appendChild(row);
@@ -7187,7 +7299,7 @@ function renderTcMenuInto(box, view) {
   if (typeof TCM !== "undefined" && TCM.clearPick) TCM.clearPick();
 }
 function printTcMenu(view) {
-  // 「安装 Kali 工具」已合并进 Kali 工具库（tools），旧 apt 菜单视图统一重定向，避免出现第二个安装入口。
+
   if (view === "apt") { if (typeof TCM !== "undefined" && TCM.cmdTools) TCM.cmdTools(); return; }
   const flow = $("tc-flow") || $("tc-screen");
   if (!flow) return;
@@ -7197,10 +7309,10 @@ function printTcMenu(view) {
   flow.appendChild(box);
   TC.menuItems = data.items;
   TC.menuView = view === "apt" ? "apt" : view === "brute" ? "brute" : view === "ai" ? "ai" : view === "intranet" ? "intranet" : "root";
-  // d42：编号子菜单（AI 打法/爆破/APT/返回）与 TCM 列表选择互斥，清掉残留 pick，避免数字被旧列表截走。
+
   if (typeof TCM !== "undefined" && TCM.clearPick) TCM.clearPick();
   tcScroll();
-  // d42：鼠标点击菜单行后，被点按钮随重绘移除，焦点会掉到 body；统一把光标带回输入框。
+
   setTimeout(focusTcInput, 0);
 }
 function selectMenuItem(n) {
@@ -7216,11 +7328,10 @@ function selectMenuItem(n) {
   if (it.kind === "view") { switchView(it.view); return; }
   if (it.kind === "url" || it.kind === "agent") { startUrlPending(it); return; }
   if (it.kind === "cmd") { tcExecute(it.run || it.cmd); }
-  // d41：返回/子菜单等不走 tcExecute 的分支也把焦点带回输入框。
+
   setTimeout(focusTcInput, 0);
 }
-/* 内网横向专项：终端菜单[2]、左侧导航「内网」、命令 intranet [目标] 共用；无目标先进子菜单。
-   d358：菜单[2] 变成「内网横向」子菜单（横向本体 / 流量嗅探 / ARP 劫持），命令 `intranet <目标>` 仍可直接开跑横向本体。 */
+
 const INTRANET_PRESETS = ["intranet", "sniff", "arp-mitm"];
 function intranetMenuItem(preset) {
   return (MENU_INTRANET || []).find((x) => x && x.kind === "agent" && x.agent && x.agent.preset === preset)
@@ -7237,7 +7348,7 @@ function startIntranet(target) {
   dismissWelcome();
   printTcMenu("intranet");
 }
-/* 嗅探 / ARP 劫持同样以入口主机为跳板，走同一条选主机流程。 */
+
 function startIntranetModule(preset, target) {
   const it = intranetMenuItem(preset);
   if (!it) { tcBlock("未找到专项配置（catalog 缺少 " + preset + " 预设），请检查技能目录后刷新。"); return; }
@@ -7246,7 +7357,7 @@ function startIntranetModule(preset, target) {
   else startUrlPending(it);
 }
 function startUrlPending(it) {
-  // 内网横向 / 嗅探 / ARP 劫持：先看维护列表库（VShell）有没有已确认主机，选一台作入口/跳板。
+
   if (it && it.agent && INTRANET_PRESETS.indexOf(it.agent.preset) >= 0) return startIntranetPick(it);
   return enterTargetPending(it);
 }
@@ -7260,7 +7371,7 @@ function enterTargetPending(it) {
   input.focus();
   tcSys("▶ " + it.name + "：" + (it.def ? "直接回车用默认 " + it.def + "；" : "") + "可 Tab 补全，Esc 取消。");
 }
-/* 内网横向入口选择：列出维护列表库 active 主机，编号选择 / n 手动输入。 */
+
 function startIntranetPick(it) {
   dismissWelcome();
   tcSys("▶ " + it.name + "：正在读取维护列表库（VShell）已确认主机…");
@@ -7347,11 +7458,10 @@ function buildIntranetTarget(h, preset) {
   return parts.join("；");
 }
 function cancelPending() { TC.pending = null; updateTcPrompt(); closeComp(); }
-/* 输入行末尾的手机主页式按钮：回到终端视图并恢复初始首页（站点 logo＋欢迎语＋根菜单＋快捷 chips）。 */
+
 function goTcHome() {
   if (typeof switchView === "function") switchView("terminal");
-  // tcClearAll 会清空输出、取消待输入、重渲染 welcome（含 logo 与根菜单）并聚焦输入框，
-  // 避免只 append 菜单导致重复菜单、logo 被滚走和容器宽度错位。
+
   tcClearAll();
 }
 function submitPending() {
@@ -7370,7 +7480,7 @@ function submitPending() {
 }
 async function launchAiFromTerminal(it, target) {
   const a = it.agent || {};
-  // d33：不弹扫描页，表单在后台就绪，startAiScan 会回到终端打印全过程。
+
   $("scan-url").value = target;
   try {
     await ensureAiCatalog();
@@ -7385,15 +7495,14 @@ async function launchAiFromTerminal(it, target) {
       state.aiTier = a.tier;
       $$("#ai-tier button").forEach((b) => b.classList.toggle("active", b.dataset.t === a.tier));
     }
-    // d42：快捷打法每次按所选方案重置技能集，避免上一次向导勾选的技能残留；
-    // allSkills 取技能库全量，preset 合并默认打法＋预设自带技能（与完整向导一致）。
+
     const skillSet = aiEnsureSet();
     skillSet.clear();
     if (a.allSkills) {
       try {
         await ensureAiCatalog();
         (state.aiCatalog?.groups || []).forEach((g) => g.items.forEach((i) => skillSet.add(i.id)));
-      } catch { /* 目录加载失败时保留空集，后端按 preset/默认处理 */ }
+      } catch {  }
     }
     if (Array.isArray(a.skills) && a.skills.length) a.skills.forEach((s) => skillSet.add(s));
     if (a.preset) {
@@ -7402,7 +7511,7 @@ async function launchAiFromTerminal(it, target) {
       (p && p.skills || []).forEach((s) => skillSet.add(s));
     }
     renderAiSkillList();
-  } catch { /* 目录加载失败仍允许手动开始 */ }
+  } catch {  }
   toast("已在终端启动 AI 技能挖洞，实时过程见下方输出。", "info", 4200);
   startAiScan();
 }
@@ -7435,7 +7544,7 @@ function onTcInput() {
 function submitTcInput() {
   const input = $("tc-input");
   if (TC.comp.open && TC.comp.active >= 0) { acceptComp(TC.comp.items[TC.comp.active]); return; }
-  // d34：交互式向导优先消费输入（含序号选项、y/n、密码、多行）。
+
   if (typeof TCM !== "undefined" && TCM.wz) {
     const wv = input.value;
     input.value = "";
@@ -7446,7 +7555,7 @@ function submitTcInput() {
   if (TC.pending) { submitPending(); return; }
   const v = input.value;
   const trimmed = v.trim();
-  // d34：TCM 编号列表（任务/工具/报告/设置菜单）优先。
+
   if (typeof TCM !== "undefined" && TCM.pick && /^\d{1,2}$/.test(trimmed)) {
     const n = Number(trimmed);
     input.value = "";
@@ -7484,7 +7593,7 @@ function renderWelcome() {
       '<div class="tc-quick" id="tc-quick"></div>' +
     "</div>";
   renderTerminalLogo($("tc-logo"));
-  // d355：终端欢迎区直接挂一条“有新版本 → 点这里升级”，客户不用自己猜红点在哪。
+
   const _u = readUpdateDotCache() || {};
   if (_u.on && _u.latest) ensureUpdateTip(_u.latest);
   renderTcMenuInto($("tc-menu"), "root");
@@ -7506,7 +7615,6 @@ function tcClearAll() {
   if (input) { input.value = ""; closeComp(); input.focus(); }
 }
 
-/* ---------------- 左侧快捷命令 + 工具树 ---------------- */
 function renderQuick() {
   const qc = $("tc-quick");
   const qg = $("quick-groups");
@@ -7537,7 +7645,6 @@ function renderQuick() {
   });
 }
 
-/* 左侧工具行悬停介绍：fixed 浮层挂到 body，避免被侧栏滚动区 / .side-cat overflow:hidden 裁切 */
 let _sideTip = null;
 let _sideTipBound = false;
 function sideTipEl() {
@@ -7641,7 +7748,7 @@ function renderSideTools(cats, installed, total) {
         acts.appendChild(ins);
       }
       row.appendChild(acts);
-      // 鼠标悬停整行弹出工具介绍（名称/二进制/简介/apt 包/安装状态），点击后收起。
+
       row.addEventListener("mouseenter", (e) => sideTipShow(t, e));
       row.addEventListener("mousemove", sideTipMove);
       row.addEventListener("mouseleave", sideTipHide);
@@ -7676,8 +7783,7 @@ function initTerminal() {
   input.addEventListener("blur", () => setTimeout(closeComp, 160));
   $("tc-run").addEventListener("click", submitTcInput);
   $("tc-home").addEventListener("click", goTcHome);
-  // 点击终端输出区空白处聚焦输入框（手机上点输出区也要能唤起键盘）；
-  // 点链接/按钮/表单/快捷胶囊，或正在选择文本时不抢焦。
+
   $("tc-screen").addEventListener("click", (e) => {
     const t = e.target;
     if (!t || t.closest("a,button,input,textarea,select,label,.tc-chip,.tc-completion,.tc-intro-cmd")) return;
@@ -7687,7 +7793,7 @@ function initTerminal() {
     if (input) {
       input.focus();
       if (typeof isMobileLayout === "function" && isMobileLayout()) {
-        try { input.scrollIntoView({ block: "end", behavior: "smooth" }); } catch { /* noop */ }
+        try { input.scrollIntoView({ block: "end", behavior: "smooth" }); } catch {  }
       }
     }
   });
@@ -7701,11 +7807,10 @@ function initTerminal() {
   $("tc-screen").addEventListener("scroll", () => {
     const s = $("tc-screen");
     const near = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
-    // 只有“用户主动向上滚动”才暂停跟随；程序滚底/高速追加时 scrollTop 只会增大，
-    // 不会误判为上翻，从而避免输出一快就永久停止跟随。
+
     const upward = s.scrollTop < tcLastTop - 2;
     if (upward) TC.auto = false;
-    else if (near) TC.auto = true; // 用户手动滚回底部：恢复跟随
+    else if (near) TC.auto = true;
     tcLastTop = s.scrollTop;
     const ac = $("tc-autoscroll"); if (ac) ac.checked = TC.auto;
     updateTcJumpBtn();
@@ -7719,14 +7824,14 @@ function initTerminal() {
     updateTcJumpBtn();
     setTimeout(focusTcInput, 0);
   });
-  // d40：和 soojoy.net 一样，点终端输出区空白处即聚焦输入框（划词复制时不抢焦点）。
+
   $("tc-screen").addEventListener("click", (e) => {
     if (window.getSelection && String(window.getSelection() || "").length) return;
     if (e.target.closest("button,a,input,textarea,select,label,.tc-menu,.tc-chip,.tc-intro")) return;
     const inp = $("tc-input");
     if (inp && !inp.disabled) inp.focus();
   });
-  // d40：欢迎引导句里的命令词点击直接执行；网址示例点击只填入，避免误触发扫描。
+
   $("tc-flow").addEventListener("click", (e) => {
     const cmdBtn = e.target.closest(".tc-intro-cmd[data-cmd]");
     if (cmdBtn) {
@@ -7734,7 +7839,7 @@ function initTerminal() {
       const inp0 = $("tc-input");
       if (inp0) inp0.value = "";
       tcExecute(cmdBtn.dataset.cmd);
-      // 内置命令（help/menu 等）在 tcExecute 内提前 return，不会走 finally 聚焦，这里补一次。
+
       setTimeout(() => { const i = $("tc-input"); if (i && !i.disabled) i.focus(); }, 0);
       return;
     }
@@ -7744,7 +7849,7 @@ function initTerminal() {
       if (inp) { inp.value = fill.dataset.fill; closeComp(); inp.focus(); }
     }
   });
-  // d40：首次进入页面自动聚焦光标（参考站打开即聚焦 #cmd）。
+
   setTimeout(() => { const inp = $("tc-input"); if (inp && !inp.disabled) inp.focus(); }, 200);
   window.addEventListener("load", () => setTimeout(() => {
     const inp = $("tc-input");
@@ -7760,13 +7865,11 @@ function initTerminal() {
     qt.textContent = hidden ? "收起" : "展开";
   });
 
-  // 命令目录在登录通过后再拉取（见 init），避免未登录时 /api/terminal/commands 401。
   if (typeof TCM !== "undefined") TCM.init();
 }
 
 document.addEventListener("DOMContentLoaded", init);
 
-/* ================= AI 技能问答（只读）+ 自定义技能上传 ================= */
 function askFmtSize(n) {
   n = Number(n) || 0;
   if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
@@ -7788,9 +7891,6 @@ function readFileAsBase64(file) {
 function openAskView() { renderOverlay("ask"); }
 function initAskView() { AskUI.init(); }
 
-/* ================= 维护列表 / 权限维持（d333） =================
-   客户服务器/网站的运维通道台账：SSH/SFTP、Webshell、WinRM、反弹会话。
-   AI 拿到权限经 register_access 自动写入 active 并可直接连接（d334 起免人工确认）。 */
 function openHostsView() { renderOverlay("hosts"); }
 function initHostsView() { HostUI.init(); }
 
@@ -8136,7 +8236,6 @@ const HostUI = {
       : `<div class="host-empty-mini">该主机暂无审计记录。</div>`;
   },
 
-  /* ---- d334：AI 自动登记事件实时刷新 + 反弹监听管理 + 外部跳转选中 ---- */
   onTaskEvent(ev) {
     if (!ev || !ev.type) return;
     if (ev.type !== "host.active" && ev.type !== "host.pending") return;
@@ -8509,13 +8608,13 @@ const AskUI = {
       const del = e.target.closest("[data-del]");
       if (del) this.remove(del.dataset.del);
     });
-    // d359：自定义测试流程（AI 助手页直接建任务，按用户写的步骤执行）
+
     this.bindFlow();
     this.welcome();
     this.refreshStats();
     this.loadCustom();
   },
-  /* ---------- d359 自定义测试流程 ---------- */
+
   bindFlow() {
     const tg = $("ask-flow-toggle");
     if (tg) {
@@ -8566,7 +8665,7 @@ const AskUI = {
     const old = btn.textContent;
     btn.disabled = true; btn.textContent = "正在启动…";
     try {
-      // 1) 自动加白（子域 + 同 C 段旁站），失败不阻断但提示
+
       let added = [];
       try {
         const r = await api("/api/allowlist/expand", {
@@ -8593,7 +8692,7 @@ const AskUI = {
       const tid = chat.task_id;
       if (!tid) { toast("启动失败：未返回任务编号", "err"); return; }
       toast("已按自定义流程启动任务 " + String(tid).slice(-6) + (added.length ? "（新加白 " + added.length + " 项）" : ""), "ok", 4200);
-      // 回到终端看实时数据流（终端命令功能照旧可用）
+
       state.scanTid = tid;
       state.termTaskTid = tid;
       switchView("terminal", { reset: true });
@@ -8783,7 +8882,6 @@ const AskUI = {
   },
 };
 
-/* ================= d334 首次安装向导（授权/密码/AI/邮件/白名单/模式） ================= */
 const ONBOARD_STEPS = ["授权确认", "登录密码", "AI 模型", "邮件通知", "白名单/客户", "使用模式"];
 
 const Onboard = {
@@ -8811,7 +8909,7 @@ const Onboard = {
     this.$("ob-close").hidden = true;
     this.$("ob-finish").textContent = "进入控制台";
     this.openMask();
-    // 密码设置前无会话，不能拉 /api/settings；密码成功后再 loadSettings。
+
     if (!this.needPassword || (typeof Lock !== "undefined" && Lock.authed)) {
       this.loadSettings().catch((e) => this.setStatus("ob-ai-status", "err", "配置加载失败：" + e.message));
     }
@@ -8822,7 +8920,7 @@ const Onboard = {
     this.edit = true;
     this.needPassword = false;
     this.pane = 0;
-    this.aiTested = true; this.mailTested = true; // 编辑模式不强制测试门槛
+    this.aiTested = true; this.mailTested = true;
     this.pendingAdded = []; this.expanded = false;
     this.skipped = { ai: false, mail: false };
     this.bind();
@@ -8910,7 +9008,6 @@ const Onboard = {
     this.showPane(Math.max(0, this.pane - 1));
   },
 
-  // 密码步：未设置=必填首次设置；已设置=说明共用，可留空跳过或凭旧密码修改。
   renderPwdStep() {
     const configured = !!(typeof Lock !== "undefined" && Lock.configured);
     this.pwdConfigured = configured;
@@ -8937,8 +9034,8 @@ const Onboard = {
       p1.placeholder = "至少 6 位，建议字母 + 数字";
       p2.placeholder = "再次输入密码";
     }
-    // 进入密码步即聚焦新密码框；向导的 Enter 跳转依赖焦点停留在输入框。
-    setTimeout(() => { try { (p1 || this.$("ob-pwd1")).focus(); } catch { /* noop */ } }, 60);
+
+    setTimeout(() => { try { (p1 || this.$("ob-pwd1")).focus(); } catch {  } }, 60);
   },
 
   setStatus(id, cls, msg) {
@@ -8998,7 +9095,7 @@ const Onboard = {
     btn.disabled = true;
     try {
       if (configured) {
-        // 已设置：两个新密码框都留空 = 不修改，直接进入下一步。
+
         if (!p1 && !p2) {
           if (typeof Lock !== "undefined") { Lock.configured = true; Lock.authed = true; }
           return true;
@@ -9021,7 +9118,7 @@ const Onboard = {
         await api("/api/auth/setup", { method: "POST", body: JSON.stringify({ password: p1 }) });
         if (typeof Lock !== "undefined") {
           Lock.configured = true; Lock.authed = true;
-          try { Lock.close(true); } catch (e) { /* 锁屏放行失败不阻断向导 */ }
+          try { Lock.close(true); } catch (e) {  }
         }
         await this.loadSettings().catch(() => {});
         toast("密码设置成功，登录与锁屏使用同一密码", "ok");
@@ -9053,7 +9150,7 @@ const Onboard = {
     this.$("ob-mail-to").value = m.to || "";
     const ccEl = this.$("ob-mail-cc");
     if (ccEl) ccEl.value = m.cc || "";
-    // 旧内置发件人名视为未自定义，升级为新品牌名；用户自定义过的名称保留。
+
     this.$("ob-mail-fromname").value = (!m.from_name || m.from_name === "soojoy 安全报告") ? DEFAULT_FROM : m.from_name;
     this.$("ob-mail-auto").checked = n.auto_on_report !== false;
     this.$("ob-sm-host").value = m.smtp_host || "";
@@ -9288,7 +9385,7 @@ const Onboard = {
           body: JSON.stringify({ ui_mode: this.mode, client_name: client, onboarded: true }),
         });
       } catch (e) {
-        // 兜底：旧后端无 finish 端点时直接走 settings。
+
         await api("/api/settings", {
           method: "PUT",
           body: JSON.stringify({ ui_mode: this.mode, client_name: client, onboarded: true }),
@@ -9296,7 +9393,7 @@ const Onboard = {
       }
 
       this.closeMask();
-      try { await loadConfig(true); } catch (e) { /* 刷新失败不阻断 */ }
+      try { await loadConfig(true); } catch (e) {  }
       applyUiMode(this.mode);
       if (warnings.length) toast("向导已完成，但有项需补全：" + warnings.join("；"), "warn", 7000);
       else toast("安装完成，欢迎使用 SOOJOY.AI", "ok", 4200);
@@ -9315,7 +9412,6 @@ const Onboard = {
   },
 };
 
-/* ================= d334 无障碍模式：全屏 AI 助手（自动加白名单 + 自动渗透） ================= */
 const A11Y_ICON = '<svg class="ico-a11y" aria-hidden="true" focusable="false"><use href="#i-a11y"></use></svg>';
 const A11Y_ICON_FLOW = '<svg class="ico-a11y ico-a11y-flow" aria-hidden="true" focusable="false"><use href="#i-a11y"></use></svg>';
 const NV_TARGET_RE = /(?:https?:\/\/)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:\/[^\s，。、；;）)]*)?|\b(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?\b/i;
@@ -9323,9 +9419,6 @@ function nvPentestPrompt(t) {
   return "你是授权渗透测试助手。请对目标 " + t + " 进行完整的自动黑盒渗透：存活探测、端口与服务指纹、Web 指纹、常见漏洞与弱口令验证；发现可利用点时复现并固定证据（请求包/PoC、明文凭据、命令输出），最后给出风险评级、修复建议与可交付的客户报告。所有操作严格限定在已授权目标及其子域/同 C 段内；禁止拒绝服务、删除或加密业务数据、部署长期后门。";
 }
 
-/* d364：从一句自然语言里抠出无线名称（SSID）。
-   规则：引号里的优先；其次「名称是/名字叫 X」；否则剥掉意图词与标点后剩下的整段就是 SSID。
-   SSID 本身可能是中文或带空格，所以只剥前缀意图词，不拆中间内容。 */
 function nvExtractSsid(raw) {
   let s = String(raw || "").trim();
   if (!s) return "";
@@ -9390,7 +9483,7 @@ const NoviceUI = {
   close() { $("novice-app").hidden = true; },
 
   renderQuick() {
-    // d362：无障碍模式不再摆预设问题（会挡视野、还带横向滚动条），保持界面干净。
+
     const q = $("nv-quick");
     if (q) { q.innerHTML = ""; q.hidden = true; }
     const tg = document.getElementById("nv-quick-toggle");
@@ -9483,7 +9576,7 @@ const NoviceUI = {
     const text = ta.value.trim();
     if (!text) return;
     ta.value = ""; ta.style.height = "auto";
-    // d359：发第一条就把预设问题收起，手机上不再遮挡对话视野；需要时可点「展开预设」。
+
     if (document.body.classList.contains("nv-quick-collapsed") === false) {
       document.body.classList.add("nv-quick-collapsed");
       const tg = document.getElementById("nv-quick-toggle");
@@ -9492,12 +9585,12 @@ const NoviceUI = {
     this.addUser(text);
     const mt = text.match(NV_TARGET_RE);
     const verb = /(测|扫描|渗透|挖|漏洞|爆破|攻击|nmap|sqlmap|查一下|看看|帮我|打|验证|检测)/i.test(text);
-    // d364：无障碍也支持无线审计——只要话里带「无线/wifi/wlan/热点」，就只认一个无线名称，其余交给 AI。
+
     if (/(无线|wifi|wi-?fi|wlan|热点|握手|路由器密码)/i.test(text)) {
       await this.startWifiFlow(text);
       return;
     }
-    // d358：无障碍也能走内网横向——只要话里带「内网/横向/跳板」，就先列维护列表里的入口主机。
+
     if (!mt && /(内网|横向|跳板|打内网|穿透内网|维护列表)/.test(text)) {
       await this.startIntranetFlow(text);
       return;
@@ -9508,7 +9601,6 @@ const NoviceUI = {
     else await this.askQa(text);
   },
 
-  /* d364：无障碍无线审计——客户只输入无线名称，剩下的（扫目标/monitor/抓握手+踢线/GPU 掩码/字典）交给 AI。 */
   async startWifiFlow(raw) {
     const ssid = nvExtractSsid(raw);
     if (!ssid) {
@@ -9570,7 +9662,6 @@ const NoviceUI = {
     this.subscribe(tid, card);
   },
 
-  /* d358：无障碍内网横向——列出维护列表里的已确认主机，点一台即以其为入口启动。 */
   async startIntranetFlow(raw) {
     const tip = this.addAi("正在读取维护列表里的已确认入口主机…");
     let hosts = [];
@@ -9695,7 +9786,7 @@ const NoviceUI = {
           target: t,
           prompt: nvPentestPrompt(t),
           skills, preset: "",
-          // 无障碍（低手）模式固定深度档：最多 500 轮，不随专业模式的 aiTier 选择变化。
+
           tier: "deep",
         }),
       });
@@ -9873,7 +9964,7 @@ const NoviceUI = {
           ui.showReport();
           ui.set("done", "报告已生成");
         }
-      } catch (e) { /* 轮询失败继续 */ }
+      } catch (e) {  }
       if (n > 60) {
         clearInterval(ui.reportPoll);
         ui.genBtn.disabled = false; ui.genBtn.textContent = "重新生成报告";
@@ -9937,11 +10028,10 @@ const NoviceUI = {
     };
     (typeof EVENT_TYPES !== "undefined" ? EVENT_TYPES : []).forEach((t) => es.addEventListener(t, handle));
     es.addEventListener("end", () => { try { es.close(); } catch (e) {} });
-    es.onerror = () => { /* 终态后服务端关闭；未终态时 EventSource 自动重连 */ };
+    es.onerror = () => {  };
   },
 };
 
-/* ================= d334 模式切换（后端持久化 + 前端显隐） ================= */
 function applyUiMode(mode) {
   mode = mode === "novice" ? "novice" : "expert";
   document.body.classList.toggle("ui-novice", mode === "novice");
@@ -9965,7 +10055,7 @@ async function switchUiMode(mode) {
     toast(mode === "novice" ? "已切换到无障碍模式" : "已切换到专业模式", "ok");
     applyUiMode(mode);
   } catch (e) {
-    // 保存失败不能假切换：保持后端原模式，避免界面已进无障碍但统计未更新、刷新后回退。
+
     toast("模式保存失败：" + (e.message || "") + "，已保持原模式", "err");
     applyUiMode(prev);
   }
@@ -9975,9 +10065,6 @@ async function switchUiMode(mode) {
   if (btn) btn.addEventListener("click", () => switchUiMode("novice"));
 })();
 
-/* ================= d363 WiFi 审计（无线自检 / AP 扫描 / 抓包与爆破命令） =================
-   只做检测与扫描读数据；抓包/爆破命令拼好后送进终端实时执行，方便看输出、随时 Ctrl+C。
-   所有输入先本地校验（BSSID / 信道 / 接口 / 输出名 / 路径），再拼命令，避免半角分号等注入。 */
 const WifiUI = {
   bound: false,
   status: null,
@@ -10097,14 +10184,13 @@ const WifiUI = {
     }
     const note = this.$("wf-note");
     if (note) note.textContent = (r && r.note) || "";
-    // 扫描与抓包的默认接口取第一块无线网卡，省一次手输。
+
     if (ifaces.length) {
       if (this.$("wf-iface") && !this.$("wf-iface").value.trim()) this.$("wf-iface").value = ifaces[0];
       if (this.$("wf-cap-iface") && !this.$("wf-cap-iface").value.trim()) this.$("wf-cap-iface").value = ifaces[0] + "mon";
     }
   },
 
-  // d364：一键补齐无线固件与工具（固件 / hashcat / hcxtools / usbutils）；走终端执行，安装过程可见。
   async prepareWifi() {
     const btn = this.$("wf-btn-prepare");
     if (btn) btn.disabled = true;
@@ -10236,7 +10322,6 @@ const WifiUI = {
     this.toTerminal(cmd, "正在准备字典与目录，完成后回本页填字典路径");
   },
 
-  /* ---------- 自动踢线（deauth）：逼客户端重连，握手才会出现 ---------- */
   _num(v, def, min, max) {
     const n = parseInt((v || "").trim(), 10);
     if (!isFinite(n)) return def;
@@ -10306,7 +10391,6 @@ const WifiUI = {
       " 轮，抓到就自动停；文件在 /data/wifi/" + f.name + "-01.cap");
   },
 
-  /* ---------- GPU：hashcat 掩码爆破（不吃字典） ---------- */
   async loadGpu(manual) {
     const badge = this.$("wf-gpu-badge");
     if (badge) { badge.textContent = "探测中…"; badge.className = "badge"; }
@@ -10384,7 +10468,6 @@ const WifiUI = {
     this.toTerminal(cmd, "下面是已命中的口令（没有输出说明还没破出来）");
   },
 
-  /* ---------- 分阶段破解：先 GPU 掩码（含 ! @ # !@#）→ 再 rockyou，命中即停，全程终端流式 ---------- */
   async stageCrack() {
     const btn = this.$("wf-btn-stage");
     const old = btn ? btn.textContent : "";
@@ -10405,7 +10488,6 @@ const WifiUI = {
     }
   },
 
-  /* ---------- 字典：从加速源拉取 + 解压（终端流式） ---------- */
   async pullDict() {
     const name = (this.$("wf-dict-name") ? this.$("wf-dict-name").value || "" : "").trim();
     const base = (this.$("wf-dict-base") ? this.$("wf-dict-base").value || "" : "").trim();
@@ -10425,7 +10507,6 @@ const WifiUI = {
     }
   },
 
-  /* ---------- AI 接管：只给无线名称 ---------- */
   async aiStart() {
     const g = (id) => { const el = this.$(id); return el ? (el.value || "").trim() : ""; };
     const ssid = g("wf-ai-ssid"), bssid = g("wf-ai-bssid"), chan = g("wf-ai-chan");
@@ -10467,9 +10548,8 @@ const WifiUI = {
     }
   },
 
-
   toTerminal(cmd, hint) {
-    // 抓包/爆破都是长任务：回到主终端跑，才有实时输出、计时与中断按钮。
+
     closeOverlays();
     setTimeout(() => {
       const inp = document.getElementById("tc-input");
@@ -10486,8 +10566,6 @@ function initWifiView() {
   WifiUI.loadGpu(false);
 }
 
-/* 错误上报（d361）：前端脚本错误 / Promise 未捕获异常 → /api/client-error →
-   转投站长后台的「错误上报」区块。自身静默失败，绝不弹提示。 */
 function reportClientError(kind, message, page, stack) {
   try {
     if (!message) return;
@@ -10507,10 +10585,10 @@ function reportClientError(kind, message, page, stack) {
       body: body,
       keepalive: true,
     }).catch(function () {});
-  } catch (e) { /* 上报本身绝不报错 */ }
+  } catch (e) {  }
 }
 window.addEventListener("error", function (e) {
-  /* 只上报路径，不带协议+主机端口：避免把客户控制台的访问地址带出去 */
+
   const where = String(e.filename || "").replace(/^[a-zA-Z]+:\/\/[^\/]+/, "");
   reportClientError("js", e.message || "脚本错误",
     where + ":" + (e.lineno || 0),

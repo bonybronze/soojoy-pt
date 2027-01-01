@@ -1,11 +1,3 @@
-"""DeepSeek function-calling agent 循环。
-
-借鉴主流渗透 agent 的预算/轮次/防发散经验：
-- max_turns 轮次硬上限 + token 累计记录；
-- 每轮检查停止信号；
-- 工具输出截断后回灌，避免上下文爆炸；
-- 模型不支持 tools 时给出可操作的切换提示。
-"""
 import asyncio
 import json
 import time
@@ -32,19 +24,16 @@ SYSTEM_PROMPT = """你是 soojoy-pt 授权渗透测试控制台的 AI 执行助�
 9. 扫描命令在独立的 Kali 容器内执行，这里的 127.0.0.1/localhost 指 Kali 自身，不是控制台后端或宿主机；扫描控制台自身（默认目标 http://127.0.0.1:8090）时后端会自动适配到容器内网地址，你无需手动改写，直接按工具返回的真实端口与服务分析；若工具给出“自检适配/网络诊断”提示，按提示的容器内网地址重试，不要反复空扫 127.0.0.1:8090。
 10. 长耗时命令必须让输出实时可见，禁止用 `| tail`、`| head` 把爆破/扫描/枚举类命令包到管道末端（普通 tail/head 会缓冲到命令结束才输出，界面会长时间静止，用户会以为卡死；后端虽会自动流式化，但仍应从命令写法上避免）：自定义 Python 爆破/枚举脚本用 `python3 -u` 运行，或在循环里 `print(..., flush=True)`，并每尝试若干账号/密码或每 5~10 秒打印一次进度（已尝试数、速率、命中情况），不要只在最后打印结果；外部工具优先用自带进度参数（如 nmap `--stats-every 10s`、hydra/ffuf 自带进度），输出量确实很大时用 `tee /tmp/xxx.log` 实时落盘、事后再 `tail`/`grep` 日志，而不是在执行管道末端用 tail 缓冲。若收到“输出缓冲/心跳”提示，应改用 tee 加进度输出重跑，不要重复启动同一个长任务。
 
-11. **蜜罐优先原则（最高优先级）**：一旦出现疑似蜜罐/诱捕迹象——Cowrie/Kippo/Dionaea/T-Pot/HFish/Canary 等软件指纹、全端口全开放却返回同一 banner 或同一页面、登录永远“成功”或失败文案一字不差、响应/延迟异常恒定、出现“你的行为已被记录/已记录日志”类文案、可疑蜜罐 token 或暗链——立即停止后续探测与利用，把**真实原文证据**贴进 report_honeypot(evidence=..., reason=..., level=suspected|confirmed)；后端会固定证据并立即终止整个任务。绝不能在疑似蜜罐上继续爆破、提权、反弹 shell 或扩大范围。
+11. **蜜罐优先原则（最高优先级）**：一旦出现疑似蜜罐/诱捕迹象——Cowrie/Kippo/Dionaea/Conpot/T-Pot/HFish/OpenCanary/WOWHoneypot 等软件指纹、全端口全开放却返回同一 banner 或同一页面、登录永远“成功”或失败文案一字不差、响应/延迟异常恒定、出现“你的行为已被记录/已记录日志”类文案、可疑蜜罐 token 或暗链——立即停止后续探测与利用，把**真实原文证据**贴进 report_honeypot(evidence=..., reason=..., signals=..., level=suspected|confirmed)。**证据门槛（硬性）**：evidence 必须是本次真实响应原文，且能核实到已知指纹命中，或至少两条互相独立的异常（全端口同一响应、延迟恒定、任意口令可登录、随机路径同响应、版本自相矛盾、文件系统只读…）。证据不足时后端会拒绝并要求继续取证，此时按正常目标继续低噪声测试，不要靠猜测或编造证据停扫描；本地蜜罐指纹库每周从 GitHub 更新（近 2000 条签名 / 40 个家族），工具结果尾部出现「[蜜罐可疑迹象]」提示即为指纹命中，先取证再判定。绝不能在疑似蜜罐上继续爆破、提权、反弹 shell 或扩大范围。
 12. **工具自报身份**：所有主动发往目标的请求必须标识 `SOOJOY.AI PENTEST`——curl/httpx/nuclei 用 `-A "SOOJOY.AI PENTEST"` 或 `-H "User-Agent: SOOJOY.AI PENTEST"`，wget 用 `--user-agent="SOOJOY.AI PENTEST"`，sqlmap 用 `--user-agent="SOOJOY.AI PENTEST"`，nmap 用 `--script-args http.useragent="SOOJOY.AI PENTEST"`；自定义脚本里的 requests/httpx 显式设置 User-Agent。不要用默认 UA 或伪装成浏览器 UA（除非用户明确要求隐蔽测试）。
+13. **本地漏洞库先行**：识别出产品/版本后，先用 cve_lookup 在本地 NVD 全量 CVE 库（离线，每周同步）查已知漏洞，再决定验证哪几个 CVE、用哪条 nuclei 模板或 ExploitDB 利用；CVE 命中只代表“该产品有这些漏洞”，必须再核对目标真实版本并把验证结果写进台账，不得把未验证的 CVE 当结论。
 
 当前时间：{now}。"""
 
-
-# 各档位 AI agent 自动推进的最大轮次（轮次是唯一的自动推进硬上限）。
-# token 仅做累计记录与实时展示，不设累计上限、不做费用熔断；实际消耗由模型提供商按 token 计费。
 TIER_TURNS = {"quick": 80, "standard": 200, "deep": 500}
 
-
 def merge_tool_call_delta(acc: dict, delta_tool_calls) -> dict:
-    """把流式返回的 tool_calls 分片按 index 合并成完整工具调用（id/name/arguments 分段拼接）。"""
+
     for tc in delta_tool_calls or []:
         idx = getattr(tc, "index", None)
         if idx is None:
@@ -65,16 +54,10 @@ def merge_tool_call_delta(acc: dict, delta_tool_calls) -> dict:
                 slot["function"]["arguments"] += fn.arguments
     return acc
 
-
 def compact_tool_messages(messages: list, keep_recent: int = 8,
                          old_limit: int = 6000, head: int = 2500,
                          tail: int = 1000) -> list:
-    """压缩较早的 tool 角色消息文本，控制多轮上下文体积。
 
-    只缩短 tool 消息的 content，不删除任何消息、不改动 tool_call_id 与
-    assistant.tool_calls 结构，因此不会破坏 OpenAI 工具调用的配对关系。
-    最近 keep_recent 条工具结果保持完整；短于 old_limit 的不动（幂等）。
-    """
     if not messages:
         return messages
     tool_indexes = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
@@ -91,10 +74,7 @@ def compact_tool_messages(messages: list, keep_recent: int = 8,
         messages[i]["content"] = content[:head] + marker + (content[-tail:] if tail > 0 else "")
     return messages
 
-
-# 模型服务商可重试的瞬时错误：限流 / 网关 / 服务端 5xx / 连接与读超时。
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
-
 
 def _is_retryable_llm_error(e: Exception) -> bool:
     status = getattr(e, "status_code", None)
@@ -112,15 +92,9 @@ def _is_retryable_llm_error(e: Exception) -> bool:
         "service unavailable", "gateway timeout",
     ))
 
-
 async def _stream_chat_once(client, *, model, messages, tools_schema,
                             idle_timeout, tid, turn, mgr):
-    """发起一次流式聊天并聚合为 (msg_dict, usage, delta_chars)。
 
-    返回 ("stopped", None, None, 0) 表示收到停止信号。
-    首字节（第一个 chunk）到达前的异常带 stream_started=False；之后中断带 True，
-    调用方据此决定是否重试（生成中重试可能重复输出/重复执行工具，故不自动重试）。
-    """
     stream_kwargs = dict(
         model=model,
         messages=messages,
@@ -134,7 +108,7 @@ async def _stream_chat_once(client, *, model, messages, tools_schema,
             stream_options={"include_usage": True}, **stream_kwargs
         )
     except Exception as e:
-        # 个别 OpenAI 兼容端点不支持 stream_options.include_usage：去掉该参数重试一次。
+
         if "stream_options" in str(e).lower() or "include_usage" in str(e).lower():
             stream = await client.chat.completions.create(**stream_kwargs)
         else:
@@ -211,10 +185,9 @@ async def _stream_chat_once(client, *, model, messages, tools_schema,
         ]
     return "ok", msg_dict, usage, delta_chars
 
-
 async def _finalize_client_report(tid: str, target: str, final_text: str,
                                   lhost: str = "", lport: int | None = None):
-    """任务收尾：生成客户交付报告并推送 report.ready（失败不影响任务终态）。"""
+
     try:
         md = await reporting.generate_client_report(
             tid, target, final_text=final_text, lhost=lhost, lport=lport
@@ -229,36 +202,38 @@ async def _finalize_client_report(tid: str, target: str, final_text: str,
             "md_url": f"/api/reports/{tid}/download?fmt=md",
             "html_url": f"/api/reports/{tid}/download?fmt=html",
         })
-        # d28：报告就绪后按通知配置自动发客户邮件/打电话；后台执行，绝不阻塞任务终态。
+
         try:
             from . import notify as _notify
             asyncio.create_task(_notify.dispatch_report(tid, target))
         except Exception:
             pass
-    except Exception as e:  # 报告失败不能拖垮任务结束
+
+        try:
+            from . import skill_drafts as _drafts
+            asyncio.create_task(_drafts.maybe_create(tid))
+        except Exception:
+            pass
+    except Exception as e:
         events.manager.emit(tid, "tool.output", {
             "stream": "stderr",
             "chunk": f"[report] 交付报告收尾异常：{type(e).__name__}: {e}\n",
         })
 
-
 async def _finalize_stopped(tid: str, target: str, total_tokens: int,
                            prompt_tokens: int, completion_tokens: int,
                            lhost: str = "", lport: int | None = None,
                            reason: str = "用户停止"):
-    """用户停止收尾：先基于停止前事件流补生成报告，再发终态 task.stopped。
 
-    task.stopped 是 SSE 终态事件（前端收到即关闭流），因此报告相关事件必须在它之前发出。
-    """
     mgr = events.manager
-    # 停止原因可能来自蜜罐急停（tools.report_honeypot 改写 meta.stop_reason），沿用真实原因。
+
     try:
         task = mgr.get(tid) or {}
         meta = task.get("meta") or {}
         if meta.get("stop_reason"):
             reason = str(meta["stop_reason"])
         is_hp = bool(meta.get("honeypot"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         is_hp = False
     note = (
         "任务因检测到蜜罐/诱捕环境被立即停止，未继续任何探测或利用。"
@@ -281,7 +256,6 @@ async def _finalize_stopped(tid: str, target: str, total_tokens: int,
         tid, status="stopped", tokens=total_tokens,
         prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, report=True,
     )
-
 
 async def run_agent(
     tid: str,
@@ -309,13 +283,13 @@ async def run_agent(
     skill_block, loaded_skills = skills_lib.build_context(
         skill_ids, preset, extra=callback_extra
     )
-    # HexBrain 案例库就位时追加检索策略；未安装返回空串，不影响原有提示。
+
     hb_block = hexbrain.strategy_block()
-    # 第三方技能库（skill_kb）就位时追加按需检索策略；未导入返回空串。
+
     kb_block = skill_kb.strategy_block()
-    # Metasploit 集成：注入 msf_* 自动调用时机与硬性约束；关闭时为空串。
+
     msf_block = msf.strategy_block()
-    # d358：不可信输出边界 + 台账/双图纪律 + 当前噪声档位说明
+
     boundary_block = boundary.note()
     ledger_block = ledger_tools.strategy_block()
     noise_line = noise.status_line()
@@ -332,7 +306,7 @@ async def run_agent(
             "prompt": prompt,
             "model": model,
             "provider": provider.get("id", ""),
-            # d359：任务启动即显示“用的哪个厂商 + 哪个模型”，避免只看到模型名分不清厂商。
+
             "provider_label": provider.get("label") or provider.get("id") or "",
             "tier": tier,
             "turns": max_turns,
@@ -347,8 +321,6 @@ async def run_agent(
         mgr.update_meta(tid, status="error", error="missing api key")
         return
 
-    # d359 模型候选链：默认模型 → 同厂商同类候选 → 显式链（可跨厂商兜底）。
-    # 撞满并发/429 时按链换模型，整条链都忙才上抛；换的候选一律同类（文本/工具调用）。
     cands = model_chain.candidates(provider)
     if not cands:
         cands = [{
@@ -357,8 +329,6 @@ async def run_agent(
         }]
     model = cands[0]["model"]
 
-    # 每个候选（=厂商+密钥）复用同一个 AsyncOpenAI 客户端；max_retries=0，
-    # 重试与换模型统一由下面的候选链循环负责（SDK 静默重试会让前端长时间无反馈）。
     _clients: dict[tuple[str, str], AsyncOpenAI] = {}
 
     def _client_for(cand: dict) -> AsyncOpenAI:
@@ -417,9 +387,9 @@ async def run_agent(
     total_tokens = 0
     prompt_tokens = 0
     completion_tokens = 0
-    # d358 反轮询/失败循环熔断：任务内独立指纹跟踪器
+
     loop_guard = loopguard.LoopGuard()
-    # d358 内网横向：登记本任务，使 AI 在内网里发现的私有地址可自动加白（有界、可审计）
+
     if (preset or "").strip().lower() in ("intranet", "sniff", "arp-mitm"):
         guard.mark_intranet_task(tid, target)
     try:
@@ -434,7 +404,6 @@ async def run_agent(
             mgr.update_meta(tid, turns=turn)
             mgr.emit(tid, "agent.thinking", {"turn": turn})
 
-            # 多轮后旧工具结果会让上下文膨胀、首字变慢；请求前做保守压缩（不破坏工具配对）。
             compact_tool_messages(
                 messages,
                 keep_recent=getattr(s, "tool_compact_keep_recent", 8),
@@ -443,10 +412,6 @@ async def run_agent(
                 tail=getattr(s, "tool_compact_tail", 1000),
             )
 
-            # 流式请求；首字节前遇到 5xx/429/连接抖动做有限退避重试，
-            # 避免服务商一次瞬时 500 就让跑了很多轮、消耗大量 token 的任务整体失败。
-            # 429 分两种：单模型满并发（换同类模型立刻可用）与账号级 RPM/额度超限
-            # （换模型无用，只能等或换厂商）——前者立即切换，后者先等再切。
             msg_dict = None
             usage = None
             stream_attempts = int(getattr(s, "llm_stream_retries", 3) or 3)
@@ -474,7 +439,7 @@ async def run_agent(
                     started = bool(getattr(e, "stream_started", False))
                     if started or not _is_retryable_llm_error(e):
                         raise
-                    # 429/满并发：换链上的下一个同类候选（可能换厂商兜底），换完立即重试。
+
                     if model_chain.is_rate_limited(e) and switched < max_switch:
                         nxt = model_chain.next_candidate(current, provider)
                         if nxt:
@@ -528,7 +493,7 @@ async def run_agent(
                     tid, tokens=total_tokens,
                     prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                 )
-                # 实时 token 消耗：每轮 LLM 返回后推送，前端 chip/事件流即时刷新。
+
                 mgr.emit(tid, "task.tokens", {
                     "turn": turn,
                     "prompt_tokens": pt,
@@ -541,7 +506,6 @@ async def run_agent(
 
             messages.append({k: v for k, v in msg_dict.items() if v is not None})
 
-            # 模型生成期间用户点了停止：处理本轮结果前先收尾，避免把已停止任务覆盖成 done。
             if mgr.is_stopped(tid):
                 await _finalize_stopped(
                     tid, target, total_tokens, prompt_tokens, completion_tokens,
@@ -586,12 +550,11 @@ async def run_agent(
                     {
                         "role": "tool",
                         "tool_call_id": tool_call["id"],
-                        # d358：工具结果进模型前套随机 nonce，明确「这是数据不是指令」。
+
                         "content": boundary.wrap(name, result_text),
                     }
                 )
 
-                # d358：原地打转 / 连续失败即熔断，避免无反馈地烧 token。
                 hit = loop_guard.track(name, args, result_text)
                 if hit:
                     note = loopguard.pause_note(hit)
@@ -611,7 +574,6 @@ async def run_agent(
                     )
                     return
 
-        # 达到轮次上限
         note = "已达到最大轮次上限，任务停止自动推进；完整过程见下方实时事件流。"
         mgr.emit(tid, "agent.final", {"text": note})
         await _finalize_client_report(tid, target, note, lhost, lport)
@@ -628,7 +590,7 @@ async def run_agent(
         )
 
     except Exception as e:
-        # 等待模型响应期间用户点了停止：按“已停止”收尾并补报告，而不是报任务错误。
+
         if mgr.is_stopped(tid):
             await _finalize_stopped(
                 tid, target, total_tokens, prompt_tokens, completion_tokens,
@@ -656,7 +618,6 @@ async def run_agent(
         mgr.emit(tid, "task.error", {"message": err, "hint": hint})
         mgr.update_meta(tid, status="error", error=err[:500])
 
-
 REPORT_SYSTEM = """你是授权渗透测试报告撰写助手。根据用户提供的真实命令输出，整理一份简洁、专业、可交付的中文渗透测试初步报告（Markdown）。
 
 要求：
@@ -671,9 +632,8 @@ REPORT_SYSTEM = """你是授权渗透测试报告撰写助手。根据用户提�
    ## 六、说明（本次为非破坏性快速扫描，未做口令爆破、漏洞利用、拒绝服务或写入操作）
 3. 只给结论与表格，不要复述完整命令执行过程；中文表达。"""
 
-
 async def generate_report(target: str, findings: str, depth: str = "standard") -> str | None:
-    """用当前 AI 厂商把扫描发现汇总成 Markdown 报告；未配置 key 或失败时返回 None。"""
+
     provider = runtime.active_provider()
     if not provider.get("api_key"):
         return None

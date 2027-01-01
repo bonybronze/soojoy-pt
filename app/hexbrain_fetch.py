@@ -1,14 +1,3 @@
-"""HexBrain 离线案例库下载 / 校验 / 原子安装（仅标准库，容器内可直接运行）。
-
-用法（容器工作目录 /app）：
-    python -m app.hexbrain_fetch                 # 已安装且校验通过则跳过
-    python -m app.hexbrain_fetch --force         # 强制重新下载
-    python -m app.hexbrain_fetch --verify-only    # 只校验现有库
-    python -m app.hexbrain_fetch --url <镜像gz地址>
-
-设计：先下 .gz.tmp，解压成 hexbrain.db.new，校验通过后原子 replace 为正式库；
-旧库保留为 hexbrain.db.bak，任何一步失败都不会覆盖可用的旧库。
-"""
 from __future__ import annotations
 
 import argparse
@@ -25,14 +14,12 @@ from pathlib import Path
 from . import config
 
 CHUNK = 1024 * 1024
-# v2.0.0 官方快照的报告数；仅作告警阈值，真正的硬门槛是 quick_check + 最小行数。
+
 EXPECT_REPORTS = 15244
 MIN_REPORTS = 10000
 
-
 def _log(msg: str) -> None:
     print(f"[hexbrain-fetch] {msg}", flush=True)
-
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -40,7 +27,6 @@ def _sha256_file(path: Path) -> str:
         for block in iter(lambda: f.read(CHUNK), b""):
             h.update(block)
     return h.hexdigest()
-
 
 def download_gz(url: str, gz_path: Path) -> tuple[str, int]:
     req = urllib.request.Request(url, headers={"User-Agent": "soojoy-pt-hexbrain-fetch/1.0"})
@@ -66,7 +52,6 @@ def download_gz(url: str, gz_path: Path) -> tuple[str, int]:
                     last = now
     return h.hexdigest(), done
 
-
 def decompress(gz_path: Path, db_new: Path) -> tuple[str, int]:
     h = hashlib.sha256()
     with gzip.open(gz_path, "rb") as src, open(db_new, "wb") as dst:
@@ -78,9 +63,8 @@ def decompress(gz_path: Path, db_new: Path) -> tuple[str, int]:
             h.update(block)
     return h.hexdigest(), db_new.stat().st_size
 
-
 def verify_db(db_path: Path) -> dict:
-    """只读校验：完整性、报告/CVE/FTS 计数。失败抛 RuntimeError。"""
+
     if not db_path.is_file() or db_path.stat().st_size < 100 * 1024 * 1024:
         raise RuntimeError(f"数据库文件不存在或体积异常：{db_path}")
     uri = f"file:{db_path.as_posix()}?mode=ro"
@@ -115,12 +99,10 @@ def verify_db(db_path: Path) -> dict:
         "warnings": warnings,
     }
 
-
 def _write_version_json(db_dir: Path, meta: dict) -> None:
     (db_dir / "version.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-
 
 def install(url: str, db_final: Path, force: bool) -> int:
     db_dir = db_final.parent
@@ -134,7 +116,7 @@ def install(url: str, db_final: Path, force: bool) -> int:
             info = verify_db(db_final)
             _log(f"已存在且校验通过：{db_final}（reports={info['reports']}）。如需重下请加 --force。")
             return 0
-        except Exception as e:  # 旧库损坏则继续重装
+        except Exception as e:
             _log(f"现有库校验未通过，将重新下载：{e}")
 
     _log(f"开始下载：{url}")
@@ -188,7 +170,6 @@ def install(url: str, db_final: Path, force: bool) -> int:
     )
     return 0
 
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="HexBrain 离线案例库下载器")
     ap.add_argument("--url", default=config.settings.hexbrain_url)
@@ -207,7 +188,6 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:
         _log(f"失败：{type(e).__name__}: {e}")
         return 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

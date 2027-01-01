@@ -1,13 +1,3 @@
-"""双图（d358）：资产图（跨任务共享）+ 探索图（任务内血缘）+ anchor 关联。
-
-对齐 ARTEX 的双图设计，但落到 SOOJOY.AI 现有的轻量存储上：
-
-- 资产图 `/data/assets.json`：domain / subdomain / ip / service / endpoint，按 kind+value 去重，
-  记录父子关系、关联任务、关联漏洞；跨任务共享，是「测了什么」的唯一事实来源。
-- 探索图 `/data/graphs/<task>.json`：goal / intent / fact / finding 节点，
-  spawns / derived_from / yields / proves 边，记录「为什么这么测、得到什么」。
-- anchor：把探索图节点挂到具体资产上，用于覆盖率台账（已测/未测）与报告引用。
-"""
 from __future__ import annotations
 
 import json
@@ -30,20 +20,17 @@ _URL_RE = re.compile(r"https?://([^/\s'\"<>]+)([^\s'\"<>]*)", re.I)
 _IP_RE = re.compile(r"\b((?:\d{1,3}\.){3}\d{1,3})\b")
 _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9\-\.]{0,251}[a-z0-9])?$")
 
-
 def _assets_path() -> Path:
     p = Path(getattr(config.settings, "assets_path", "") or
              (Path(config.settings.data_dir) / "assets.json"))
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
-
 def _graph_dir() -> Path:
     p = Path(getattr(config.settings, "graphs_dir", "") or
              (Path(config.settings.data_dir) / "graphs"))
     p.mkdir(parents=True, exist_ok=True)
     return p
-
 
 def _load_json(path: Path, default: dict) -> dict:
     if not path.exists():
@@ -56,12 +43,10 @@ def _load_json(path: Path, default: dict) -> dict:
         pass
     return dict(default)
 
-
 def _save_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, path)
-
 
 def _norm_kind(kind: str) -> str:
     k = (kind or "").strip().lower()
@@ -71,20 +56,15 @@ def _norm_kind(kind: str) -> str:
     k = alias.get(k, k)
     return k if k in KINDS else "ip"
 
-
 def _norm_value(kind: str, value: str) -> str:
     v = (value or "").strip().strip(",.;")
     if kind == "service":
-        # 折叠空白（保留一个空格，如 "10.0.0.5:22/tcp ssh"），保证同服务能去重又可读
+
         v = " ".join(v.split())
     if kind == "endpoint" or ";URL" in v:
         pass
     return v.lower() if kind in ("domain", "subdomain") else v
 
-
-# ---------------------------------------------------------------------------
-# 资产图
-# ---------------------------------------------------------------------------
 def asset_upsert(kind: str, value: str, *, parent_id: str = "", parent: str = "",
                  note: str = "", tid: str = "", tested: bool = False) -> dict:
     kind = _norm_kind(kind)
@@ -105,7 +85,7 @@ def asset_upsert(kind: str, value: str, *, parent_id: str = "", parent: str = ""
                 n["last_seen"] = now
                 _save_json(_assets_path(), data)
                 return dict(n)
-        # 父节点：优先显式 parent_id，其次按 value 推断（service→ip，endpoint→host）
+
         pid = parent_id
         if not pid and parent:
             pk, pv = _infer_parent(kind, parent)
@@ -131,7 +111,6 @@ def asset_upsert(kind: str, value: str, *, parent_id: str = "", parent: str = ""
         _save_json(_assets_path(), data)
         return dict(node)
 
-
 def _infer_parent(kind: str, value: str) -> tuple[str, str]:
     if kind == "service":
         m = re.match(r"^(\d{1,3}(?:\.\d{1,3}){3})[:/]", value)
@@ -153,7 +132,6 @@ def _infer_parent(kind: str, value: str) -> tuple[str, str]:
             return "domain", ".".join(parts[-2:])
     return "", ""
 
-
 def _find_or_create_parent(data: dict, kind: str, value: str, tid: str, now: float) -> str:
     if not kind or not value:
         return ""
@@ -171,14 +149,12 @@ def _find_or_create_parent(data: dict, kind: str, value: str, tid: str, now: flo
     data["nodes"].append(node)
     return node["id"]
 
-
 def asset_get(aid: str) -> dict | None:
     with _lock:
         for n in _load_json(_assets_path(), {"seq": 0, "nodes": []})["nodes"]:
             if n.get("id") == aid:
                 return dict(n)
     return None
-
 
 def asset_find(kind: str, value: str) -> dict | None:
     k = _norm_kind(kind)
@@ -189,14 +165,12 @@ def asset_find(kind: str, value: str) -> dict | None:
                 return dict(n)
     return None
 
-
 def asset_list(tid: str | None = None) -> list[dict]:
     with _lock:
         nodes = list(_load_json(_assets_path(), {"seq": 0, "nodes": []})["nodes"])
     if tid:
         nodes = [n for n in nodes if tid in (n.get("task_ids") or [])]
     return nodes
-
 
 def mark_tested(aid: str, tid: str = "") -> None:
     with _lock:
@@ -209,7 +183,6 @@ def mark_tested(aid: str, tid: str = "") -> None:
                     n["task_ids"].append(tid)
                 _save_json(_assets_path(), data)
                 return
-
 
 def link_finding(aid: str, fid: str) -> None:
     if not aid or not fid:
@@ -225,14 +198,9 @@ def link_finding(aid: str, fid: str) -> None:
                 _save_json(_assets_path(), data)
                 return
 
-
-# ---------------------------------------------------------------------------
-# 探索图
-# ---------------------------------------------------------------------------
 def _graph_path(tid: str) -> Path:
     safe = re.sub(r"[^A-Za-z0-9_\-]", "_", tid or "task")[:64]
     return _graph_dir() / f"{safe}.json"
-
 
 def node_add(tid: str, kind: str, text: str, *, parent_id: str = "", edge: str = "spawns",
              asset_ids: list[str] | None = None) -> dict:
@@ -256,10 +224,8 @@ def node_add(tid: str, kind: str, text: str, *, parent_id: str = "", edge: str =
         _save_json(path, data)
         return dict(node)
 
-
 def graph_get(tid: str) -> dict:
     return _load_json(_graph_path(tid), {"seq": 0, "nodes": [], "edges": [], "anchors": []})
-
 
 def overview(tid: str = "") -> dict:
     assets = asset_list(tid or None)
@@ -277,7 +243,6 @@ def overview(tid: str = "") -> dict:
         "edges": len(g.get("edges", [])),
         "anchors": len(g.get("anchors", [])),
     }
-
 
 def coverage_md(tid: str = "", target: str = "") -> str:
     assets = asset_list(tid or None)
@@ -300,7 +265,6 @@ def coverage_md(tid: str = "", target: str = "") -> str:
         lines += ["", "未测资产（下轮优先）：" + "、".join(str(a.get("value")) for a in untested[:30])]
     return "\n".join(lines)
 
-
 def nodes_md(tid: str) -> str:
     g = graph_get(tid)
     nodes = g.get("nodes") or []
@@ -314,12 +278,8 @@ def nodes_md(tid: str) -> str:
         lines.append(f"- [{n.get('kind')}] {str(n.get('text'))[:160]}{chain}")
     return "\n".join(lines)
 
-
-# ---------------------------------------------------------------------------
-# 自动抽取（nmap / URL）
-# ---------------------------------------------------------------------------
 def assets_from_nmap(text: str, tid: str = "") -> list[dict]:
-    """从 nmap 输出里抽 ip/service 节点，滚动记录，返回新增节点。"""
+
     hosts = []
     for m in re.finditer(r"Nmap scan report for\s+([^\s\(\)]+)(?:\s+\(([\d\.]+)\))?", text or ""):
         name, ip = m.group(1), m.group(2)
@@ -345,9 +305,8 @@ def assets_from_nmap(text: str, tid: str = "") -> list[dict]:
         dedup[a["id"]] = a
     return list(dedup.values())
 
-
 def assets_from_text(text: str, tid: str = "") -> list[dict]:
-    """从任意输出里抽 URL 主机，补 endpoint/ip 节点（保守，只取前 20 个）。"""
+
     out: list[dict] = []
     seen: set[str] = set()
     for m in _URL_RE.finditer(text or ""):

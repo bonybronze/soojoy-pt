@@ -1,28 +1,3 @@
-"""网络代理 / 全局出口管理（d348）。
-
-能力：
-- 统一管理 orchestrator 进程的出口：通过 ``HTTP_PROXY/HTTPS_PROXY/ALL_PROXY``
-  环境变量，让之后新建的 httpx / openai(基于 httpx) / requests / urllib 客户端
-  默认走代理（httpx ``trust_env=True``、openai 默认同样读取环境变量）。
-- 手动代理（HTTP/HTTPS/SOCKS5，可带账号密码）与免费代理源：拉取 -> 并发校验
-  （经候选代理请求 IP 回显）-> 按延迟排序 -> 一键选用 / 自动选最快。
-- 出口 IP 双检：始终用“显式直连、不读环境变量”的客户端取真实 IP，再用候选/当前
-  代理取出口 IP；两者相同即判定代理未生效，避免“以为走了代理其实没走”。
-- 故障策略（用户已确认）：
-  * 默认 fail-open：代理失效自动回退真实出口并在前端红色告警，可用性优先；
-  * ``strict=True`` 严格防泄露（kill-switch）：代理失效时把出口指向黑洞，
-    代理断即断网，绝不回退真实 IP，同时尝试切换到其它可用候选。
-- 免费源定时刷新、自动选优、故障切换。
-- 对 kali 容器：``kali_env_prefix()`` 给 SSH 执行的命令注入代理环境变量；
-  ``wrap_command()`` 对 nmap 做 ``-sT`` 降级（原始 SYN/ICMP/UDP 包无法走 HTTP/SOCKS
-  代理），并可选经 proxychains-ng 包装 TCP 工具。
-
-技术边界（需在 UI 如实告知）：
-- HTTP/SOCKS5 只能转发 TCP 连接；nmap 的 SYN/ICMP/UDP 原始扫描、ping 等无代理通道，
-  需 proxychains(仅 TCP connect) 或 VPN/透明网关（WireGuard 等）才能隐藏。
-- 免费公开代理存活率低、延迟高、可能篡改/窃取明文流量，禁止在免费代理上发送
-  登录密码、API Key、客户数据等敏感凭据。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -44,24 +19,22 @@ from .runtime_settings import DATA_DIR
 
 PROXY_PATH = DATA_DIR / "proxy.json"
 
-# 内网 / 本机旁路：代理只用于访问公网，容器间 SSH（kali）与本地服务绝不走代理。
 BYPASS = (
     "localhost,127.0.0.1,::1,kali,"
     "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,"
     ".local,.internal,"
-    # 自有站点（OTA 更新 / 安装上报 / 反馈）永远直连，避免失效免费代理把更新通道打死
+
     ".soojoy.net,soojoy.net"
 )
 _PROXY_ENV_KEYS = [
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
     "http_proxy", "https_proxy", "all_proxy",
 ]
-# strict 模式下的“黑洞代理”：连接本机丢弃端口，快速失败，杜绝直连泄露。
+
 BLACKHOLE_URL = "http://127.0.0.1:9"
 
-# IP 回显源：顺序尝试，任一成功即可。json 与纯文本两种解析。
 IP_ECHO: list[tuple[str, str, str]] = [
-    # 国内源优先：国内网络直连或经代理都更稳；海外源作为海外节点/代理出口时的补充
+
     ("3322", "http://ip.3322.net/", "text"),
     ("baidubce", "https://qifu-api.baidubce.com/ip/local/geo/v1/district", "json"),
     ("ipip", "https://myip.ipip.net/", "text"),
@@ -72,9 +45,6 @@ IP_ECHO: list[tuple[str, str, str]] = [
     ("ip-api", "http://ip-api.com/json/?fields=query,country,isp,org", "json"),
 ]
 
-# 免费代理源：每项 (URL, 协议)。均为纯文本 ip:port（或 ip:port,country,...）。
-# 国内网络访问 GitHub raw 可能失败，故同时给出 proxyscrape / proxy-list.download
-# 与若干 GitHub 镜像；用户也可在“自定义源”里粘贴自己的订阅地址。
 FREE_SOURCES: list[tuple[str, str]] = [
     ("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=all&ssl=all&anonymity=all", "http"),
     ("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000&country=all", "socks5"),
@@ -97,13 +67,13 @@ _NMAP_SCAN_TYPE_RE = re.compile(r"(?<![\w-])-s[STU]\b")
 _NMAP_PN_RE = re.compile(r"(?<![\w-])-Pn\b")
 
 DEFAULT_CFG: dict[str, Any] = {
-    # direct=真实出口；proxy=按所选代理出网（strict 决定失效时断网还是回退）。
+
     "mode": "direct",
     "strict": False,
-    # manual=使用手动代理；free=使用免费源选中的代理。
+
     "source": "manual",
     "manual": {
-        "scheme": "http",          # http | https | socks5
+        "scheme": "http",
         "host": "",
         "port": 8080,
         "username": "",
@@ -111,8 +81,7 @@ DEFAULT_CFG: dict[str, Any] = {
     },
     "free": {
         "enabled": True,
-        # 20261231：默认不后台定时扫描免费代理（旧默认 True 会在直连模式下自动抓取并自动选用，
-        # 等于“装完就默认开代理”）。用户在代理页显式开启免费代理 + proxy 模式后才会自动刷新。
+
         "auto_refresh": False,
         "interval_min": 30,
         "timeout_s": 6,
@@ -121,16 +90,15 @@ DEFAULT_CFG: dict[str, Any] = {
         "auto_select": True,
         "custom_sources": [],
     },
-    # free 源当前选中项；manual 始终由 manual 段实时构建，不在此存密码。
+
     "selected": {"kind": "", "url": "", "label": ""},
-    # kali 容器命令注入代理环境变量；nmap 自动降级 -sT（配合 proxychains 才走代理）。
+
     "kali_inject": True,
     "proxychains": False,
     "nmap_tcp_fallback": True,
     "check_interval_s": 120,
     "updated_at": 0.0,
 }
-
 
 def _valid_ip(s: str) -> bool:
     try:
@@ -139,9 +107,8 @@ def _valid_ip(s: str) -> bool:
     except ValueError:
         return False
 
-
 def _safe_err(e: Any) -> str:
-    """异常信息可能含代理 URL 里的账号密码，统一脱敏。"""
+
     msg = f"{type(e).__name__}: {e}"
     try:
         parts = urlsplit(msg)
@@ -149,17 +116,15 @@ def _safe_err(e: Any) -> str:
             msg = msg.replace(parts.netloc, _mask_netloc(parts.netloc))
     except Exception:
         pass
-    # 兜底：把任何 userinfo:pass@ 替换掉。
+
     msg = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@", r"\1***:***@", msg)
     return msg[:300]
-
 
 def _mask_netloc(netloc: str) -> str:
     if "@" in netloc:
         host = netloc.rsplit("@", 1)[-1]
         return "***:***@" + host
     return netloc
-
 
 def mask_url(url: str) -> str:
     if not url:
@@ -172,7 +137,6 @@ def mask_url(url: str) -> str:
         pass
     return url
 
-
 def build_url(scheme: str, host: str, port: Any, username: str = "", password: str = "") -> str:
     scheme = (scheme or "http").lower().strip()
     if scheme not in ("http", "https", "socks5", "socks5h"):
@@ -180,7 +144,7 @@ def build_url(scheme: str, host: str, port: Any, username: str = "", password: s
     host = (host or "").strip()
     if not host:
         raise ValueError("代理主机不能为空")
-    if ":" in host and not host.startswith("["):  # IPv6
+    if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     try:
         port_i = int(port)
@@ -198,7 +162,6 @@ def build_url(scheme: str, host: str, port: Any, username: str = "", password: s
         userinfo += "@"
     return f"{scheme}://{userinfo}{host}:{port_i}"
 
-
 def split_url(url: str) -> dict[str, Any]:
     p = urlsplit(url)
     return {
@@ -209,20 +172,14 @@ def split_url(url: str) -> dict[str, Any]:
         "password": p.password or "",
     }
 
-
 def _socks5h(url: str) -> str:
-    """SOCKS5 让代理解析 DNS（socks5h），避免本地 DNS 泄露。"""
+
     if url.startswith("socks5://"):
         return "socks5h://" + url[len("socks5://"):]
     return url
 
-
 async def fetch_ip_via(proxy_url: str | None = None, timeout: float = 8.0) -> dict[str, Any]:
-    """经指定代理（proxy_url=None 且 trust_env=False = 强制直连）取出口 IP。
 
-    显式 trust_env=False 是为了：检测“代理出口”时不会被进程当前环境变量二次劫持，
-    代理连不上就如实报错，而不是偷偷回退直连造成误判。
-    """
     started = time.perf_counter()
     last_err = "所有 IP 回显源均失败"
     async with httpx.AsyncClient(
@@ -273,10 +230,8 @@ async def fetch_ip_via(proxy_url: str | None = None, timeout: float = 8.0) -> di
                 last_err = f"{name}: {_safe_err(e)}"
     raise ProxyCheckError(last_err)
 
-
 class ProxyCheckError(RuntimeError):
     pass
-
 
 class ProxyManager:
     def __init__(self) -> None:
@@ -292,12 +247,12 @@ class ProxyManager:
             "exit_ip": "",
             "country": "",
             "isp": "",
-            "healthy": None,          # True/False/None(直连模式)
+            "healthy": None,
             "reason": "",
             "latency_ms": None,
             "checked_at": None,
-            "degraded": False,         # fail-open：已回退真实出口
-            "blocked": False,          # strict：黑洞断网
+            "degraded": False,
+            "blocked": False,
             "last_refresh_at": None,
             "pool_count": 0,
             "proxychains_installed": False,
@@ -313,17 +268,11 @@ class ProxyManager:
         self._load()
         self._migrate_proxy_off_default()
         self._snapshot_env()
-        # 启动即按已存配置应用环境变量（在任何新建 httpx/openai 客户端之前）。
+
         self.apply_env()
 
     def _migrate_proxy_off_default(self) -> None:
-        """一次性修正「默认开启代理」（20261231）。
 
-        旧版默认 free.enabled/auto_refresh=True，后台循环会在直连模式下自动抓免费代理、
-        再自动选优，把 mode 切成 proxy —— 表现就是全新装好就默认开着代理。
-        升级遇到这种「非用户手填、由自动选优产生」的代理状态时复位成直连；
-        用户手动填写过代理（manual.host 有值）的配置保持不动。
-        """
         try:
             if self._cfg.get("proxy_off_default_migrated"):
                 return
@@ -346,7 +295,6 @@ class ProxyManager:
         except Exception:
             pass
 
-    # ---------------- 配置持久化 ----------------
     def _load(self) -> None:
         try:
             if PROXY_PATH.exists():
@@ -354,7 +302,7 @@ class ProxyManager:
                 if isinstance(data, dict):
                     self._merge(self._cfg, data)
         except Exception:
-            # 配置损坏不致命：保留默认并备份。
+
             try:
                 if PROXY_PATH.exists():
                     PROXY_PATH.rename(PROXY_PATH.with_suffix(".corrupt.json"))
@@ -398,13 +346,12 @@ class ProxyManager:
             sel["url_masked"] = mask_url(sel["url"])
         else:
             sel["url_masked"] = ""
-        # 免费源（内置 + 自定义）一并回给前端展示。
+
         f = cfg.get("free", {})
         f["builtin_sources"] = [u for u, _ in FREE_SOURCES]
         f["source_count"] = len(FREE_SOURCES) + len(f.get("custom_sources") or [])
         return cfg
 
-    # ---------------- 代理 URL 与环境变量 ----------------
     def manual_url(self) -> str:
         m = self._cfg.get("manual", {})
         if not m.get("host"):
@@ -422,20 +369,13 @@ class ProxyManager:
         return sel.get("url") or ""
 
     def desired_url(self) -> str:
-        """配置期望使用的代理（不考虑降级/黑洞）。"""
+
         if self._cfg.get("source") == "manual":
             return self.manual_url()
         return self.selected_url()
 
     def effective_url(self) -> str | None:
-        """当前进程实际应使用的代理；None=直连。
 
-        - VPN egress 接管中：优先返回 Kali 上的 VPN 转发代理（生命周期由 vpn_manager 管理）；
-        - strict 且代理失效（blocked）：返回黑洞（断网）；
-        - fail-open 降级（degraded）：返回 None（真实出口）；
-        - 正常 proxy：返回期望代理；
-        - direct：None。
-        """
         if self._vpn_egress_url:
             return self._vpn_egress_url
         if self._cfg.get("mode") != "proxy":
@@ -447,11 +387,7 @@ class ProxyManager:
         return self.desired_url() or None
 
     def set_vpn_egress(self, url: str | None) -> None:
-        """VPN 连接后让 orch 经 Kali 上的转发代理出网；传 None 清除并恢复原代理策略。
 
-        仅运行态、不落盘：VPN 断开 / 控制台重启后自动回到用户配置的直连或代理，
-        避免残留一个不可达的代理把控制台锁死。
-        """
         with self._lock:
             self._vpn_egress_url = (url or "").strip()
         self.state["vpn_egress"] = bool(self._vpn_egress_url)
@@ -468,7 +404,7 @@ class ProxyManager:
 
     def apply_env(self) -> None:
         url = self.effective_url()
-        # 先恢复/清除我们管理的代理变量。
+
         for k in _PROXY_ENV_KEYS:
             if url:
                 os.environ[k] = url
@@ -476,7 +412,7 @@ class ProxyManager:
                 os.environ[k] = self._env_snapshot[k]
             else:
                 os.environ.pop(k, None)
-        # NO_PROXY：保留用户原有值并追加内网旁路。
+
         old_np = self._env_snapshot.get("NO_PROXY") or self._env_snapshot.get("no_proxy") or ""
         merged = ",".join([x for x in [old_np, BYPASS] if x])
         os.environ["NO_PROXY"] = merged
@@ -484,14 +420,13 @@ class ProxyManager:
 
     def socks_supported(self) -> bool:
         try:
-            import socksio  # noqa: F401
+            import socksio
             return True
         except Exception:
             return False
 
-    # ---------------- 出口检测 ----------------
     async def check_exit(self, timeout: float = 8.0, *, trigger_failover: bool = True) -> dict[str, Any]:
-        """直连真实 IP + 当前代理出口 IP 双检，并更新 state。"""
+
         direct_info: dict[str, Any] | None = None
         direct_err = ""
         try:
@@ -533,7 +468,6 @@ class ProxyManager:
             self.apply_env()
             return self.snapshot()
 
-        # proxy 模式（含 VPN egress 接管）
         st["proxy_ip"] = (proxy_info or {}).get("ip", "")
         tag = "VPN 出口代理" if using_egress else "代理"
         if not proxy_info:
@@ -552,18 +486,17 @@ class ProxyManager:
             self.apply_env()
 
         if not st["healthy"] and trigger_failover and not using_egress:
-            # VPN egress 失效由 vpn_manager 负责重连/回退，不套用免费代理故障切换。
+
             asyncio.create_task(self._handle_unhealthy())
         return self.snapshot()
 
-    # ---------------- 故障切换 ----------------
     async def _handle_unhealthy(self) -> None:
         if self._failover_lock.locked():
             return
         async with self._failover_lock:
             if self._cfg.get("mode") != "proxy":
                 return
-            # 先尝试免费池里的候选（重新实测前 5 个）。
+
             pool = (self.state.get("refresh", {}).get("items") or [])[:5]
             for item in pool:
                 u = item.get("url")
@@ -579,22 +512,21 @@ class ProxyManager:
                         return
                 except Exception:
                     continue
-            # 没有可用候选。
+
             if self._cfg.get("strict"):
-                # 严格防泄露：黑洞断网，绝不回退真实 IP。
+
                 self.state["blocked"] = True
                 self.state["degraded"] = False
                 self.state["reason"] = "严格模式：代理失效且无可用备用，已阻断全部外部出网（kill-switch），未使用真实 IP。"
                 self.apply_env()
             else:
-                # 默认 fail-open：回退真实出口，红色告警，等待免费源刷新/手动恢复。
+
                 self.state["degraded"] = True
                 self.state["blocked"] = False
                 self.state["exit_ip"] = self.state.get("direct_ip", "")
                 self.state["reason"] = "代理失效，已自动回退到真实出口 IP（fail-open）；请更换代理或等待免费源刷新。"
                 self.apply_env()
 
-    # ---------------- 免费源 ----------------
     def _all_sources(self) -> list[tuple[str, str]]:
         out = list(FREE_SOURCES)
         for u in (self._cfg.get("free", {}).get("custom_sources") or []):
@@ -609,7 +541,7 @@ class ProxyManager:
         if not s or s.startswith("#"):
             return None
         scheme = default_scheme
-        # 先剥掉可选的 scheme 前缀（如 socks5://ip:port），再按 ip:port 解析。
+
         m = re.match(r"^([a-z0-9]+)://", s, re.I)
         if m:
             scheme = m.group(1).lower()
@@ -618,7 +550,7 @@ class ProxyManager:
             if scheme not in ("http", "https", "socks5", "socks4"):
                 scheme = default_scheme
             s = s[m.end():]
-        # 兼容 "ip:port,country,..." 与 "ip:port:user:pass"。
+
         first = s.split(",", 1)[0].strip()
         parts = first.split(":")
         if len(parts) < 2:
@@ -648,7 +580,6 @@ class ProxyManager:
             timeout_s = float(fcfg.get("timeout_s", 6))
             concurrency = int(fcfg.get("concurrency", 24))
 
-            # 1) 直连拉取所有源（拉源本身不走可能失效的当前代理）。
             raw_lines: list[str] = []
             async with httpx.AsyncClient(timeout=12, follow_redirects=True, trust_env=False) as cli:
                 async def _pull(src: tuple[str, str]) -> list[str]:
@@ -674,13 +605,12 @@ class ProxyManager:
                         continue
                     seen.add(url)
                     candidates.append((url, sch))
-            # HTTP 代理兼容性最好，优先校验；总量截断避免校验过久。
+
             candidates.sort(key=lambda x: 0 if x[1] == "http" else 1)
             candidates = candidates[:max_candidates]
             rf["total"] = len(candidates)
             rf["progress"] = f"已解析 {len(candidates)} 个候选，正在并发校验…"
 
-            # 2) 并发校验：经候选代理请求 IP 回显（显式 proxy，不读环境）。
             sem = asyncio.Semaphore(max(4, concurrency))
             items: list[dict[str, Any]] = []
 
@@ -711,8 +641,6 @@ class ProxyManager:
             rf["progress"] = f"完成：{rf['total']} 个候选，{len(items)} 个可用（按延迟排序）"
             self.state["pool_count"] = len(items)
 
-            # 3) 自动选最快：仅在用户已显式启用「免费代理 + proxy 模式」时做故障切换/更新；
-            #    直连模式下用户手动刷新只更新候选列表，不擅自把 mode 切成 proxy。
             if (
                 items
                 and fcfg.get("auto_select", True)
@@ -729,8 +657,7 @@ class ProxyManager:
         return {"started": True, "state": self.snapshot()}
 
     async def _maybe_auto_refresh(self) -> None:
-        # 仅当用户已显式处于「免费代理 + proxy 模式」时才后台自动刷新/故障切换；
-        # direct（真实出口 IP）或手动代理模式下不做免费源扫描。
+
         if self._cfg.get("mode") != "proxy" or self._cfg.get("source") != "free":
             return
         f = self._cfg.get("free", {})
@@ -741,7 +668,6 @@ class ProxyManager:
         if time.time() - last >= interval:
             asyncio.create_task(self.refresh_free())
 
-    # ---------------- 选用 / 模式 ----------------
     async def select(self, url: str, kind: str = "free", label: str = "", *, silent: bool = False) -> dict[str, Any]:
         url = (url or "").strip()
         if not url:
@@ -750,7 +676,7 @@ class ProxyManager:
         if p.scheme not in ("http", "https", "socks5", "socks5h") or not p.hostname or not p.port:
             raise ValueError("代理地址格式不正确，应为 http(s)://host:port 或 socks5://host:port")
         if p.scheme.startswith("socks5") and not self.socks_supported():
-            # 仍允许保存（kali/proxychains 可用），但 orch 出网会提示缺组件。
+
             pass
         with self._lock:
             self._cfg["source"] = "free" if kind == "free" else "manual"
@@ -812,7 +738,7 @@ class ProxyManager:
                         pass
                 if "username" in inc:
                     m["username"] = str(inc["username"] or "").strip()[:255]
-                # 密码：空串或掩码表示不修改；只有新明文才覆盖。
+
                 pwd = inc.get("password")
                 if isinstance(pwd, str) and pwd.strip() and "****" not in pwd:
                     m["password"] = pwd.strip()[:255]
@@ -852,9 +778,8 @@ class ProxyManager:
             asyncio.create_task(self.check_exit())
         return self.snapshot()
 
-    # ---------------- kali 命令包装 ----------------
     def _kali_proxy_url(self) -> str:
-        """kali 侧实际使用的代理（blocked 时黑洞；fail-open 时为空=直连）。"""
+
         if self._cfg.get("mode") != "proxy" or not self._cfg.get("kali_inject", True):
             return ""
         if self.state.get("blocked"):
@@ -875,12 +800,7 @@ class ProxyManager:
         )
 
     def wrap_command(self, command: str) -> str:
-        """给 kali SSH 命令注入代理环境变量，并做 nmap/proxychains 兼容处理。
 
-        direct 模式、包管理命令、未启用注入时原样返回（零影响）。
-        """
-        # VPN 三层隧道已在 Kali 建立时，路由已全局接管（含 SYN/ICMP/UDP 原始包），
-        # 不再叠加 HTTP 代理环境变量，也不做 nmap -sT 降级。
         try:
             from . import vpn_manager
 
@@ -890,13 +810,12 @@ class ProxyManager:
             pass
         if not command or self._cfg.get("mode") != "proxy" or not self._cfg.get("kali_inject", True):
             return command
-        # apt/pip 等包管理走系统自身代理配置，避免免费代理不稳定导致装包失败。
+
         if _PKG_MGR_RE.match(command):
             return command
 
         cmd = command
-        # nmap：默认 root 下为 SYN 扫描（raw socket，代理无法转发）；代理模式降级为
-        # TCP connect(-sT)，并确保跳过 ICMP 主机发现(-Pn)。配合 proxychains 才能真正走代理。
+
         if self._cfg.get("nmap_tcp_fallback", True) and _NMAP_RE.search(cmd):
             if not _NMAP_SCAN_TYPE_RE.search(cmd):
                 cmd = _NMAP_RE.sub("nmap -sT", cmd)
@@ -905,11 +824,11 @@ class ProxyManager:
 
         prefix = self.kali_env_prefix()
         if not prefix:
-            # fail-open 回退直连：不注入，kali 也走真实出口。
+
             return cmd
 
         if self._cfg.get("proxychains") and self.state.get("proxychains_ready"):
-            # 复合命令（; && 管道）整体放进 bash -c，确保 proxychains 覆盖整条命令。
+
             return "proxychains4 -q bash -c " + shlex.quote(prefix + cmd)
         return prefix + cmd
 
@@ -929,7 +848,6 @@ class ProxyManager:
             + line + "\n"
         )
 
-    # ---------------- 后台循环 ----------------
     def start_background(self) -> None:
         if self._bg_started:
             return
@@ -951,14 +869,13 @@ class ProxyManager:
                 interval = 120
             await asyncio.sleep(interval)
 
-    # ---------------- 快照 ----------------
     def snapshot(self) -> dict[str, Any]:
         cfg = self.public_config()
         st = json.loads(json.dumps(self.state, ensure_ascii=False))
-        # egress 为运行态，统一在快照里给前端（URL 脱敏）。
+
         st["vpn_egress"] = bool(self._vpn_egress_url)
         st["vpn_egress_url"] = mask_url(self._vpn_egress_url)
-        # 免费候选里的 URL 不含密码（公开代理），直接返回；进度与列表分开。
+
         return {
             "ok": True,
             "config": cfg,
@@ -967,34 +884,21 @@ class ProxyManager:
             "server_time": time.time(),
         }
 
-
 proxy_manager = ProxyManager()
 
-
 def start_background() -> None:
-    """模块级包装，供 main.py startup 调用（模块名与单例同名）。"""
+
     proxy_manager.start_background()
 
-
 def wrap_command(command: str) -> str:
-    """模块级包装，供 ``from . import proxy_manager`` 的调用方（如 kali.py）使用。
 
-    ``wrap_command`` 是 ``ProxyManager`` 的实例方法，而模块名与单例同名；
-    这里转发到单例，兼容 ``proxy_manager.wrap_command(...)`` 的模块级写法，
-    修复 d348 起 ``module 'app.proxy_manager' has no attribute 'wrap_command'``
-    导致 Kali SSH 终端命令（含 apt 安装）全部失败、连接结束的问题。
-    """
     return proxy_manager.wrap_command(command)
 
-
-# ---------------- HTTP API ----------------
 router = APIRouter(prefix="/api/proxy", tags=["proxy"])
-
 
 @router.get("")
 async def proxy_get():
     return proxy_manager.snapshot()
-
 
 @router.put("/config")
 async def proxy_update_config(body: dict = Body(default={})):
@@ -1005,7 +909,6 @@ async def proxy_update_config(body: dict = Body(default={})):
         raise HTTPException(status_code=400, detail=str(e))
     return proxy_manager.snapshot()
 
-
 @router.post("/mode")
 async def proxy_set_mode(body: dict = Body(default={})):
     try:
@@ -1014,11 +917,9 @@ async def proxy_set_mode(body: dict = Body(default={})):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(e))
 
-
 @router.post("/check")
 async def proxy_check():
     return await proxy_manager.check_exit(timeout=9)
-
 
 @router.post("/test")
 async def proxy_test(body: dict = Body(default={})):
@@ -1048,11 +949,9 @@ async def proxy_test(body: dict = Body(default={})):
         return {"ok": False, "url_masked": mask_url(url), "error": _safe_err(e),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000)}
 
-
 @router.post("/refresh-free")
 async def proxy_refresh_free():
     return await proxy_manager.refresh_free()
-
 
 @router.post("/select")
 async def proxy_select(body: dict = Body(default={})):
@@ -1064,10 +963,9 @@ async def proxy_select(body: dict = Body(default={})):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(e))
 
-
 @router.post("/kali-proxychains")
 async def proxy_kali_proxychains(body: dict = Body(default={})):
-    """在 kali 容器安装 proxychains4 并下发当前代理配置，然后实测 kali 出口。"""
+
     from fastapi import HTTPException
     from .kali import kali
 
@@ -1079,7 +977,7 @@ async def proxy_kali_proxychains(body: dict = Body(default={})):
     try:
         if install:
             logs.append("安装 proxychains4 …")
-            from .kali import MIRROR_SH  # d355：先自愈软件源，避免 tuna 源拉索引几分钟无输出
+            from .kali import MIRROR_SH
             out = await kali.run_simple(
                 f"{MIRROR_SH}; timeout 120 apt-get update -o Acquire::http::Timeout=25 "
                 "&& DEBIAN_FRONTEND=noninteractive apt-get install -y -qq proxychains4",
@@ -1087,7 +985,7 @@ async def proxy_kali_proxychains(body: dict = Body(default={})):
             )
             logs.append((out or "")[-800:])
         conf = proxy_manager.proxychains_conf_text(url)
-        # 写配置（绕过代理包装，避免递归/污染）。
+
         write_cmd = "cat > /etc/proxychains4.conf <<'SOOJOY_EOF'\n" + conf + "SOOJOY_EOF"
         await kali.run_simple(write_cmd, timeout=20, _wrap=False)
         proxy_manager.state["proxychains_installed"] = True
@@ -1095,7 +993,7 @@ async def proxy_kali_proxychains(body: dict = Body(default={})):
         with proxy_manager._lock:
             proxy_manager._cfg["proxychains"] = True
             proxy_manager._save_locked()
-        # 实测：经 proxychains 访问 IP 回显。
+
         test = await kali.run_simple(
             "proxychains4 -q curl -s --max-time 10 http://ip.3322.net || "
             "proxychains4 -q curl -s --max-time 10 https://api.ipify.org || "

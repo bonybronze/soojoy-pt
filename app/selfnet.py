@@ -1,21 +1,3 @@
-"""容器化部署下“扫描控制台自身”的地址适配与空结果诊断。
-
-为什么需要：
-- run_nmap / run_shell 实际在独立的 kali 容器内执行（kali.py 经 SSH 连 kali:22）；
-- 控制台后端 orchestrator 是另一个容器，浏览器/向导里的默认地址
-  http://127.0.0.1:8090 是发布在【宿主 loopback】上的端口（docker-compose 固定
-  127.0.0.1:8090->8000），在 kali 容器的 loopback 上并不存在；经 docker 网关访问
-  宿主 loopback 绑定口同样会被拒绝；
-- 同 compose 网络内，kali 可用服务名 orchestrator 直接访问后端 8000 端口。
-
-安全边界：
-- 适配只在 guard 用【用户原始目标】通过白名单之后进行，不绕过、不替代白名单；
-- 仅当目标是 loopback 且端口指向控制台（宿主 WEB_PORT 或容器 ORCH_PORT）时，
-  才把实际执行地址路由到 orchestrator；扫描 kali 自身其他端口、或任何外部目标，
-  一律原样执行；
-- 适配只改变 kali 内实际执行的主机/端口，任务目标、事件与客户报告仍保留用户
-  输入的原始地址；适配过程通过工具输出/事件透明告知并随事件流留痕。
-"""
 from __future__ import annotations
 
 import ipaddress
@@ -31,7 +13,6 @@ _LOOPBACK_NAMES = {
     "ip6-loopback",
 }
 
-# 连接失败的常见英文/中文特征（curl/nmap/ssh 等）。
 _CONN_FAIL_RE = re.compile(
     r"failed to connect|connection refused|could not connect|connection timed out|"
     r"timed out|couldn'?t resolve host|name or service not known|no route to host|"
@@ -47,7 +28,6 @@ _LOOPBACK_HOST_RE = re.compile(
     re.I,
 )
 
-
 def is_loopback_host(host: str) -> bool:
     h = (host or "").strip().strip("[]").lower().rstrip(".")
     if not h:
@@ -59,12 +39,8 @@ def is_loopback_host(host: str) -> bool:
     except ValueError:
         return False
 
-
 def split_host_port(target: str) -> tuple[str, int | None]:
-    """从 URL / host:port / [ipv6]:port 提取 (host, port)；无法解析端口时 port=None。
 
-    与 guard.extract_host 不同，这里额外保留端口；host 统一小写、去括号与尾点。
-    """
     t = (target or "").strip()
     if not t:
         return "", None
@@ -80,8 +56,6 @@ def split_host_port(target: str) -> tuple[str, int | None]:
     if m:
         return m.group(1).lower(), int(m.group(2)) if m.group(2) else None
 
-    # 裸 IPv6（含多个冒号且无括号）无法可靠区分 host 与端口，按无端口处理；
-    # 端口应由 run_nmap 的 ports 参数传入。
     if t.count(":") >= 2:
         return t.split("/", 1)[0].lower().rstrip("."), None
 
@@ -94,16 +68,15 @@ def split_host_port(target: str) -> tuple[str, int | None]:
         return host, None
     return head.lower().rstrip("."), None
 
-
 def _map_port_token(tok: str, web_port: int, orch_port: int) -> str:
-    """把单个端口项里的宿主控制台端口映射为容器端口；真实范围不平移。"""
+
     tok = tok.strip()
     if not tok:
         return tok
     if "-" in tok:
         a, _, b = tok.partition("-")
         a, b = a.strip(), b.strip()
-        # 仅 a==b 的单端口范围（如 8090-8090）等价于单端口，可映射。
+
         if a.isdigit() and b.isdigit() and a == b and int(a) == web_port:
             return str(orch_port)
         return tok
@@ -111,9 +84,8 @@ def _map_port_token(tok: str, web_port: int, orch_port: int) -> str:
         return str(orch_port)
     return tok
 
-
 def _ports_mentions_console(spec: str, web_port: int, orch_port: int) -> bool:
-    """显式端口规格里是否有精确单端口命中控制台端口（大范围 1-1000 不算）。"""
+
     for tok in (spec or "").split(","):
         t = tok.strip()
         if not t:
@@ -128,17 +100,8 @@ def _ports_mentions_console(spec: str, web_port: int, orch_port: int) -> bool:
             return True
     return False
 
-
 def adapt_nmap_target(target: str, ports: str = "") -> dict:
-    """把“扫描控制台自身 loopback 端口”的目标适配为 kali 可达的容器内网地址。
 
-    返回：
-      changed    是否发生适配；
-      exec_host  实际传给 nmap 的主机（未适配时为原始 target）；
-      exec_ports 实际端口规格（None 表示不传 -p，用 nmap 默认常用端口）；
-      note       给前端/AI 的透明说明（空串表示无适配）。
-    任何异常都退化为“不改写”，绝不因适配问题阻断扫描。
-    """
     raw_target = (target or "").strip()
     raw_ports = (ports or "").strip()
     try:
@@ -151,7 +114,6 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
             return {"changed": False, "exec_host": raw_target,
                     "exec_ports": raw_ports or None, "note": ""}
 
-        # 最终端口规格：显式 ports 参数优先；否则用 target URL/host:port 内端口。
         if raw_ports:
             spec = raw_ports
         elif target_port:
@@ -162,8 +124,6 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
         console_in_target = target_port in (web_port, orch_port)
         console_in_ports = bool(spec) and _ports_mentions_console(spec, web_port, orch_port)
 
-        # 不能确定是控制台端口时（如扫 kali 自身 22、或未指定端口的常用端口扫描），
-        # 不改写主机，避免把“扫 kali 自身服务”误路由到 orchestrator。
         if not (console_in_target or console_in_ports):
             return {"changed": False, "exec_host": raw_target,
                     "exec_ports": spec or None, "note": ""}
@@ -175,7 +135,6 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
         else:
             mapped = str(orch_port)
 
-        # 去重保序（如 8090,8000 映射后出现两个 8000）。
         seen: set[str] = set()
         uniq: list[str] = []
         for t in mapped.split(","):
@@ -198,9 +157,8 @@ def adapt_nmap_target(target: str, ports: str = "") -> dict:
         return {"changed": False, "exec_host": raw_target,
                 "exec_ports": raw_ports or None, "note": ""}
 
-
 def empty_loopback_hint(raw_target: str, output: str) -> str:
-    """loopback 目标 nmap 未发现任何 open 端口时，给出容器网络诊断。"""
+
     try:
         host, _port = split_host_port(raw_target)
         if not host or not is_loopback_host(host):
@@ -221,9 +179,8 @@ def empty_loopback_hint(raw_target: str, output: str) -> str:
     except Exception:
         return ""
 
-
 def shell_self_hint(command: str, rc: int | None, output: str) -> str:
-    """curl/wget 探测 loopback 控制台端口但失败/无输出时的兜底提示（只追加文本，不改命令）。"""
+
     try:
         cmd = command or ""
         if not _HTTP_PROBE_RE.search(cmd):

@@ -1,13 +1,3 @@
-"""Metasploit 集成（d357）：Kali 容器里的 msfrpcd + 编排器零依赖 RPC 客户端。
-
-设计取舍
-- 不引入 MCP 运行时：本控制台的 AI 工具就是 Python 函数，直接把 metasploit-mcp
-  （https://github.com/setuidloot/MetasploitMCP ，Apache-2.0，fork 自 GH05TCREW/MetasploitMCP）
-  暴露的那套能力，按我们自己的命名与安全策略做成原生工具，AI 可直接自动调用。
-- 不依赖 pymetasploit3/msgpack：见 msf_rpc.py（OTA 只下发 app/ 文件，装不了 pip 包）。
-- msfrpcd 只在 compose 内网监听，不映射宿主机端口；密码随机生成后落 /data 卷（0600）。
-- 所有会打目标的操作先过白名单（guard.is_target_allowed），白名单外一律拒绝执行。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -31,40 +21,29 @@ OutputCallback = Callable[[str, str], Awaitable[None]]
 
 _STATE: dict[str, Any] = {"client": None, "ready_at": 0.0, "last_error": "", "lock": None}
 
-# 当前任务的 tid：让「首次安装 / 拉起 msfrpcd」这类长耗时步骤也能实时回显到终端，
-# 否则 AI 调用时会像卡住（与 d354/d356 的安装流式输出同一原则）。
 _OUT_TID: contextvars.ContextVar[str | None] = contextvars.ContextVar("msf_out_tid", default=None)
 
-
 async def _emit_default(stream: str, text: str) -> None:
-    """默认输出回调：把 msf 安装/启动进度推给前端 terminal（无 tid 时静默）。"""
+
     tid = _OUT_TID.get()
     if not tid or tid == "api":
         return
     try:
         events.manager.emit(tid, "tool.output", {"stream": stream, "chunk": text})
-    except Exception:  # noqa: BLE001 - 回显失败不能影响工具执行
+    except Exception:
         pass
-
-
-# ---------------------------------------------------------------------------
-# 基础
-# ---------------------------------------------------------------------------
 
 def is_enabled() -> bool:
     v = (config.settings.msf_enabled or "auto").strip().lower()
     return v not in ("0", "false", "off", "no", "")
 
-
 def available() -> bool:
-    """auto 模式下也返回 True：首次调用会自动装 metasploit-framework 并拉起 msfrpcd。"""
-    return is_enabled()
 
+    return is_enabled()
 
 def _client_or_none() -> MsfRpc | None:
     c = _STATE.get("client")
     return c if isinstance(c, MsfRpc) else None
-
 
 def _limit(text: str, cap: int | None = None) -> str:
     cap = cap or int(config.settings.msf_max_chars or 9000)
@@ -75,13 +54,11 @@ def _limit(text: str, cap: int | None = None) -> str:
     tail = cap - head
     return text[:head] + f"\n…（中间省略 {len(text) - cap} 字）…\n" + text[-tail:]
 
-
 async def _sh(command: str, timeout: int = 30) -> str:
     try:
         return await kali.run_simple(command, timeout=timeout, _wrap=False)
-    except Exception as e:  # noqa: BLE001 - ssh 抖动不该炸工具
+    except Exception as e:
         return f"__ERR__ {type(e).__name__}: {e}"
-
 
 async def _read_cfg() -> dict:
     raw = await _sh(f"cat {RPC_CFG} 2>/dev/null || true", timeout=15)
@@ -91,7 +68,7 @@ async def _read_cfg() -> dict:
             cfg = json.loads(raw)
             if cfg.get("password"):
                 return cfg
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     pw = secrets.token_urlsafe(18).replace("/", "a").replace("+", "b")[:24]
     cfg = {"user": config.settings.msf_user, "password": pw, "port": config.settings.msf_port}
@@ -102,19 +79,16 @@ async def _read_cfg() -> dict:
     )
     return cfg
 
-
 async def _installed() -> bool:
     out = await _sh("command -v msfrpcd >/dev/null 2>&1 && echo yes || echo no", timeout=15)
     return "yes" in (out or "")
-
 
 async def _port_up(port: int) -> bool:
     out = await _sh(f"ss -ltn 2>/dev/null | grep -q ':{port} ' && echo yes || echo no", timeout=15)
     return "yes" in (out or "")
 
-
 async def _install(on_output: OutputCallback | None = None) -> bool:
-    """按需安装 metasploit-framework（约 650MB），进度流式回显。"""
+
     async def _out(stream: str, text: str):
         if on_output is not None:
             await on_output(stream, text)
@@ -133,10 +107,9 @@ async def _install(on_output: OutputCallback | None = None) -> bool:
     try:
         res = await kali.run_stream(command, _out, timeout=900)
         return res.get("rc", 1) == 0
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         await _out("stderr", f"[msf] 安装失败：{type(e).__name__}: {e}\n")
         return False
-
 
 async def _start_daemon(cfg: dict, on_output: OutputCallback | None = None) -> bool:
     port = int(cfg.get("port") or config.settings.msf_port)
@@ -159,9 +132,8 @@ async def _start_daemon(cfg: dict, on_output: OutputCallback | None = None) -> b
         await on_output("stderr", f"[msf] msfrpcd 未能监听 {port}：{(tail or '').strip()[:400]}\n")
     return False
 
-
 async def ensure_client(on_output: OutputCallback | None = None) -> MsfRpc:
-    """返回可用 RPC 客户端；按需安装框架、拉起 msfrpcd、校验版本。失败抛 MsfError。"""
+
     if on_output is None:
         on_output = _emit_default
     lock = _STATE.get("lock")
@@ -199,11 +171,6 @@ async def ensure_client(on_output: OutputCallback | None = None) -> MsfRpc:
             await on_output("stdout", f"[msf] msfrpcd 就绪：{info.get('version', '-')}\n")
         return client
 
-
-# ---------------------------------------------------------------------------
-# 文本工具函数
-# ---------------------------------------------------------------------------
-
 def _fmt_options(opts: dict) -> str:
     if not opts:
         return ""
@@ -219,7 +186,6 @@ def _fmt_options(opts: dict) -> str:
         )
     return "\n".join(rows)
 
-
 def _target_of(options: dict) -> str:
     for key in ("RHOSTS", "RHOST", "rhosts", "rhost", "TARGETURI", "URL"):
         v = options.get(key)
@@ -227,14 +193,12 @@ def _target_of(options: dict) -> str:
             return str(v).split()[0].split(",")[0]
     return ""
 
-
 async def _pace(target: str) -> None:
-    """d358 噪声治理：对 msf 真实打目标的模块按 host 限速。"""
+
     try:
         await noise.pace_text(target or "")
     except Exception:
         pass
-
 
 async def _guard_target(options: dict) -> tuple[bool, str]:
     target = _target_of(options)
@@ -242,7 +206,7 @@ async def _guard_target(options: dict) -> tuple[bool, str]:
         return False, "缺少 RHOSTS/RHOST 目标，未执行（网络类模块必须显式给出目标）"
     ok, reason = guard.is_target_allowed(target)
     if not ok:
-        # d358：内网横向任务里对私有地址自动加白（与 run_nmap/register_access 同一策略）
+
         tid = _OUT_TID.get()
         if tid:
             grant = guard.intranet_autogrant(tid, target, note="msf")
@@ -252,11 +216,6 @@ async def _guard_target(options: dict) -> tuple[bool, str]:
     if not ok:
         return False, f"目标 {target} 不在授权白名单内：{reason}（先在「设置 → 授权白名单」添加）"
     return True, target
-
-
-# ---------------------------------------------------------------------------
-# 工具实现
-# ---------------------------------------------------------------------------
 
 async def tool_status(_args: dict) -> str:
     lines = ["## Metasploit 状态"]
@@ -277,7 +236,6 @@ async def tool_status(_args: dict) -> str:
         lines.append(f"- 未就绪：{e}")
     lines.append("- 相关命令：msf search / msf info / msf check / msf run / msf sessions / msf shell")
     return "\n".join(lines)
-
 
 async def tool_search(args: dict) -> str:
     query = str(args.get("query") or "").strip()
@@ -300,7 +258,6 @@ async def tool_search(args: dict) -> str:
     body = "\n".join(f"- {h}" for h in hits[:limit])
     more = "" if len(hits) <= limit else f"\n（仅显示前 {limit} 条，用 msf info 看单个模块详情）"
     return head + "\n" + body + more
-
 
 async def tool_info(args: dict) -> str:
     module = str(args.get("module") or "").strip().lstrip("/")
@@ -331,7 +288,6 @@ async def tool_info(args: dict) -> str:
         lines.append("- 选项（执行时放进 options）：")
         lines.append(opt_txt)
     return _limit("\n".join(lines))
-
 
 async def tool_check(args: dict) -> str:
     module = str(args.get("module") or "").strip().lstrip("/")
@@ -365,7 +321,6 @@ async def tool_check(args: dict) -> str:
         "- 下一步：确认脆弱后用 msf run 执行；不脆弱就换模块或转人工验证。",
     ])
 
-
 async def tool_run(args: dict) -> str:
     module = str(args.get("module") or "").strip().lstrip("/")
     if not module:
@@ -377,7 +332,7 @@ async def tool_run(args: dict) -> str:
     if not ok:
         return f"[拒绝] {target}"
     if mtype in ("exploit", "post") and str(args.get("confirm") or "").lower() not in ("1", "true", "yes", "y"):
-        # 破坏性动作要求显式确认：console 里点「执行」时前端会带 confirm，AI 也要写明理由。
+
         if not args.get("confirm"):
             return ("[需确认] 这是利用/后渗透动作，会把攻击流量打到目标。"
                     "确认目标在授权范围内后，用 confirm=true 重新调用（例如 {\"confirm\": true}）。")
@@ -406,7 +361,6 @@ async def tool_run(args: dict) -> str:
         lines.append(f"- 返回错误：{res.get('error')}")
     return "\n".join(lines)
 
-
 async def tool_sessions(_args: dict) -> str:
     client = await ensure_client()
     try:
@@ -427,10 +381,8 @@ async def tool_sessions(_args: dict) -> str:
     lines.append("- 操作：msf shell <id> \"命令\"；或让 AI 调 msf_session_cmd。")
     return "\n".join(lines)
 
-
 def _collect_shell_output(chunks: list[str]) -> str:
     return "".join(chunks)
-
 
 async def tool_session_cmd(args: dict) -> str:
     sid = str(args.get("session_id") or "").strip()
@@ -474,7 +426,6 @@ async def tool_session_cmd(args: dict) -> str:
                 "可加大 wait 或在界面里继续看；无回显通常是被控端命令不存在或需要交互式 shell。")
     return f"## 会话 {sid} 输出\n{_limit(out)}"
 
-
 async def tool_listener(args: dict) -> str:
     action = str(args.get("action") or "list").lower()
     client = await ensure_client()
@@ -515,7 +466,6 @@ async def tool_listener(args: dict) -> str:
             + (f"（job {job}）" if job is not None else "")
             + "\n被控端回连后 session 会自动出现在 msf sessions。")
 
-
 async def tool_console(args: dict) -> str:
     command = str(args.get("command") or "").strip()
     if not command:
@@ -543,11 +493,6 @@ async def tool_console(args: dict) -> str:
                 pass
     except MsfError as e:
         return f"console 执行失败：{e}"
-
-
-# ---------------------------------------------------------------------------
-# 工具描述与分发
-# ---------------------------------------------------------------------------
 
 STATUS_SCHEMA = {
     "type": "function",
@@ -700,7 +645,6 @@ _HANDLERS = {
     "msf_console": tool_console,
 }
 
-
 async def dispatch(tid: str, name: str, args: dict) -> str:
     handler = _HANDLERS.get(name)
     if handler is None:
@@ -710,14 +654,13 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
         return await handler(args or {})
     except MsfError as e:
         return f"[Metasploit] {e}"
-    except Exception as e:  # noqa: BLE001 - 不能炸 agent 循环
+    except Exception as e:
         return f"[Metasploit 异常] {type(e).__name__}: {e}"
     finally:
         _OUT_TID.reset(token)
 
-
 def strategy_block() -> str:
-    """注入系统提示的自动调用策略；关闭集成时返回空串。"""
+
     if not is_enabled():
         return ""
     return """## Metasploit（已启用，可自动调用）

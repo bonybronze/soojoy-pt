@@ -1,12 +1,3 @@
-"""HexBrain 离线漏洞赏金案例库 —— 只读检索适配器（P0）。
-
-数据来源：https://github.com/swarnimbandekar/hexbrain-mcp （hexbrain.db，SQLite + FTS5）。
-设计约束：
-- 全程只读（mode=ro + PRAGMA query_only），查询时不发起任何网络请求；
-- 所有工具返回 Markdown 文本而非 JSON：tools._truncate 会做中间截断，JSON 可能被切坏；
-- 库缺失/损坏/查询异常都返回可操作的提示文本，不向 agent 循环抛异常；
-- 不向 AI 开放任意 SQL（官方 hexbrain_sql 仅保留给管理员命令行）。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -19,7 +10,6 @@ from typing import Any
 
 from . import config
 
-# FTS5 bm25 权重与官方 mcp/hexbrain-mcp.mjs 保持一致。
 _W_REPORTS = "bm25(reports_fts, 10.0, 6.0, 5.0, 4.0, 2.0, 1.0)"
 _W_CVES = "bm25(cves_fts, 8.0, 6.0, 6.0, 4.0, 2.0, 2.0, 1.0)"
 _W_PAYLOADS = "bm25(payloads_fts, 8.0, 4.0, 1.0)"
@@ -30,27 +20,20 @@ _PROTECTIONS = [
     "access", "login", "verify", "upload", "path", "token", "sandbox", "fix", "other",
 ]
 
-# ---------------------------------------------------------------------------
-# 基础
-# ---------------------------------------------------------------------------
-
 def _db_path() -> Path:
     return Path(config.settings.hexbrain_db)
-
 
 def is_enabled() -> bool:
     v = (config.settings.hexbrain_enabled or "auto").strip().lower()
     return v not in ("0", "false", "off", "no", "")
 
-
 def available() -> bool:
-    """正式库存在且体积合理（下载器是原子替换，正式路径不会出现半截文件）。"""
+
     p = _db_path()
     try:
         return p.is_file() and p.stat().st_size > 100 * 1024 * 1024
     except OSError:
         return False
-
 
 def _connect() -> sqlite3.Connection:
     p = _db_path()
@@ -63,7 +46,6 @@ def _connect() -> sqlite3.Connection:
     conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
-
 def _limit(text: str, cap: int | None = None) -> str:
     cap = cap or int(config.settings.hexbrain_max_chars or 9000)
     if text is None:
@@ -72,13 +54,11 @@ def _limit(text: str, cap: int | None = None) -> str:
         return text
     return text[:cap].rstrip() + f"\n\n…[内容过长，已截断 {len(text) - cap} 字符；可用 offset/分页参数继续读取]"
 
-
 def _clip(s: Any, n: int) -> str:
     if s is None:
         return ""
     s = re.sub(r"\s+", " ", str(s)).strip()
     return s if len(s) <= n else s[:n].rstrip() + "…"
-
 
 def _money(v: Any) -> str:
     try:
@@ -87,11 +67,8 @@ def _money(v: Any) -> str:
     except (TypeError, ValueError):
         return "—"
 
-
-# 简单 TTL 缓存：同一任务/同一参数短时间内不重复查库。
 _cache: dict[str, tuple[float, str]] = {}
 _CACHE_TTL = 600
-
 
 def _cache_get(key: str) -> str | None:
     item = _cache.get(key)
@@ -103,28 +80,20 @@ def _cache_get(key: str) -> str | None:
         return None
     return val
 
-
 def _cache_set(key: str, val: str) -> None:
     if len(_cache) > 256:
         oldest = min(_cache, key=lambda k: _cache[k][0])
         _cache.pop(oldest, None)
     _cache[key] = (time.time(), val)
 
-
-# ---------------------------------------------------------------------------
-# 分词 / 检索辅助（移植官方 ftsQuery、passages、payloadLines）
-# ---------------------------------------------------------------------------
-
 _TOKEN_SPLIT = re.compile(r"[^\w.+\-/#@?=&]+", re.UNICODE)
 _CJK_RE = re.compile(r"[一-鿿぀-ヿ가-힯]")
-
 
 def _has_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text or ""))
 
-
 def fts_query(text: str, joiner: str = "AND") -> str | None:
-    """把自然语言/关键词转成 FTS5 MATCH 表达式（每个 token 加双引号，保留短语）。"""
+
     if not text or not text.strip():
         return None
     phrases = re.findall(r'"([^"]+)"', text)
@@ -142,13 +111,11 @@ def fts_query(text: str, joiner: str = "AND") -> str | None:
         return None
     return f" {joiner} ".join(parts)
 
-
 def _like(q: str) -> str:
     return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-
 def passages(text: str, keywords: list[str], max_chars: int = 900, count: int = 1) -> list[str]:
-    """按关键词命中给段落打分，返回最相关的若干段。"""
+
     if not text:
         return []
     paras = [
@@ -185,13 +152,11 @@ def passages(text: str, keywords: list[str], max_chars: int = 900, count: int = 
         out.append(p[:max_chars].rstrip() + ("…" if len(p) > max_chars else ""))
     return out
 
-
 _PAYLOAD_LINE_RE = re.compile(
     r"^(GET|POST|PUT|PATCH|DELETE|HEAD)\s|curl |<script|javascript:|onerror=|onload=|"
     r"[?&][a-z0-9_]+=.*(%3c|<)|\.\./|%00|\$\{\{|\{\{|<%=|@import|\"\)|'\)",
     re.I,
 )
-
 
 def payload_lines(text: str, max_lines: int = 8) -> list[str]:
     if not text:
@@ -207,7 +172,6 @@ def payload_lines(text: str, max_lines: int = 8) -> list[str]:
                 break
     return out
 
-
 def _severity_in(min_sev: str | None) -> list[str] | None:
     if not min_sev:
         return None
@@ -216,9 +180,8 @@ def _severity_in(min_sev: str | None) -> list[str] | None:
         return None
     return [k for k, v in _SEV_ORDER.items() if v >= order]
 
-
 def _resolve_class(conn: sqlite3.Connection, topic: str) -> list[str]:
-    """把漏洞类名/slug/弱点名解析成 reports.vuln_class 可能的取值。"""
+
     t = (topic or "").strip()
     if not t:
         return []
@@ -231,13 +194,8 @@ def _resolve_class(conn: sqlite3.Connection, topic: str) -> list[str]:
     names = [r["name"] for r in rows if r["name"]]
     if names:
         return names
-    # 兜底：weakness 模糊匹配（调用方按 weakness 列过滤）
+
     return []
-
-
-# ---------------------------------------------------------------------------
-# 工具实现（同步，在线程池里执行）
-# ---------------------------------------------------------------------------
 
 def _status() -> str:
     p = _db_path()
@@ -306,7 +264,6 @@ def _status() -> str:
     lines.append("\n可使用 hb_plan_tests / hb_playbook / hb_payloads / hb_bypasses / hb_search_reports / hb_cve / hb_surface。")
     return "\n".join(lines)
 
-
 def _report_md(r: sqlite3.Row, idx: int, snippet: str = "") -> str:
     meta = (
         f"项目：{r['program'] or '—'}｜漏洞类：{r['vuln_class'] or '—'}"
@@ -321,7 +278,6 @@ def _report_md(r: sqlite3.Row, idx: int, snippet: str = "") -> str:
         f"{summary_line}"
         f"- 链接：{r['url']}\n"
     )
-
 
 def _search_reports(args: dict[str, Any]) -> str:
     query = str(args.get("query") or "").strip()
@@ -364,7 +320,7 @@ def _search_reports(args: dict[str, Any]) -> str:
         fq = fts_query(query) if query and not _has_cjk(query) else None
 
         if fq:
-            # 先只在标题/项目/弱点/漏洞类等元数据列检索，零命中再放宽到正文（与官方一致）。
+
             for expr in (
                 f"{{title program weakness vuln_class}} : ({fq})",
                 fq,
@@ -394,7 +350,7 @@ def _search_reports(args: dict[str, Any]) -> str:
                     rows = []
 
         if not rows:
-            # 中文查询 / FTS 异常 / 无关键词：LIKE 兜底。
+
             like_where = list(where)
             if query:
                 like_where.append("(r.title LIKE :q OR r.summary LIKE :q OR r.writeup LIKE :q)")
@@ -435,7 +391,7 @@ def _search_reports(args: dict[str, Any]) -> str:
         snip = re.sub(
             r"\s+", " ", r["fts_snippet"] if "fts_snippet" in r.keys() else ""
         ).strip()
-        # 元数据列检索时 snippet 可能只命中标题；此时从正文/摘要提取相关段落。
+
         if len(snip) < 60 or snip == (r["title"] or "").strip():
             kws = [w for w in re.split(r"[^\w.-]+", query or "") if len(w) > 2]
             ps = passages(r["writeup"] or r["summary"] or "", kws, 460, 1)
@@ -446,7 +402,6 @@ def _search_reports(args: dict[str, Any]) -> str:
         "案例为第三方公开资料，仅作参考，payload 必须在授权目标实测。"
     )
     return _limit("\n".join(lines))
-
 
 def _get_report(args: dict[str, Any]) -> str:
     rid = int(args.get("report_id") or args.get("id") or 0)
@@ -521,7 +476,6 @@ def _get_report(args: dict[str, Any]) -> str:
         footer = "\n\n[已到全文末尾]"
 
     return _limit("\n".join(header) + body + footer)
-
 
 def _playbook(args: dict[str, Any]) -> str:
     topic = str(args.get("topic") or args.get("vuln_class") or "").strip()
@@ -620,7 +574,6 @@ def _playbook(args: dict[str, Any]) -> str:
     lines.append("需要完整步骤用 `hb_report report_id=<id>`；payload 必须在授权目标实测。")
     return _limit("\n".join(lines))
 
-
 def _payloads(args: dict[str, Any]) -> str:
     topic = str(args.get("topic") or "").strip()
     need = str(args.get("need") or "").strip()
@@ -683,7 +636,6 @@ def _payloads(args: dict[str, Any]) -> str:
         for p in passages_list:
             lines.append(f"\n{p}\n")
     return _limit("\n".join(lines))
-
 
 def _bypasses(args: dict[str, Any]) -> str:
     protection = str(args.get("protection") or "").strip().lower()
@@ -793,7 +745,6 @@ def _bypasses(args: dict[str, Any]) -> str:
         lines.append("")
     return _limit("\n".join(lines))
 
-
 def _plan_tests(args: dict[str, Any]) -> str:
     feature = str(args.get("feature") or "").strip()
     if not feature:
@@ -877,7 +828,6 @@ def _plan_tests(args: dict[str, Any]) -> str:
         conn.close()
     return _limit("\n".join(lines))
 
-
 def _parse_tech(raw: str) -> tuple[str, str | None]:
     m = re.search(r"(?:^|[\s/@v-])(\d+(?:\.\d+){1,3}(?:[._-][a-z0-9]+)?)(?=$|[\s,])", raw, re.I)
     if not m:
@@ -886,10 +836,8 @@ def _parse_tech(raw: str) -> tuple[str, str | None]:
     name = (raw[:m.start()] + " " + raw[m.end():]).strip() or raw.strip()
     return name, ver
 
-
 def _norm_tokens(s: str | None) -> set[str]:
     return {t for t in re.split(r"[^a-z0-9]+", (s or "").lower()) if len(t) > 1}
-
 
 _PRODUCT_ALIASES = {
     "httpd": {"http", "server"},
@@ -897,16 +845,14 @@ _PRODUCT_ALIASES = {
     "www": {"http", "server"},
 }
 
-
 def _expand_tokens(tokens: set[str]) -> set[str]:
     out = set(tokens)
     for t in tokens:
         out |= _PRODUCT_ALIASES.get(t, set())
     return out
 
-
 def _product_tokens_match(name: str, product: str | None) -> bool:
-    """查询名与产品列/CPE product 是否对应（只看产品，不看厂商）。"""
+
     q = _expand_tokens(_norm_tokens(name))
     p = _expand_tokens(_norm_tokens(product))
     if not q:
@@ -919,11 +865,9 @@ def _product_tokens_match(name: str, product: str | None) -> bool:
     pnorm = re.sub(r"[^a-z0-9]+", "", (product or "").lower())
     return bool(qnorm and pnorm and (qnorm in pnorm or pnorm in qnorm))
 
-
 def _cpe_product_matches(name: str, vendor: str, product: str) -> bool:
-    # 仅 vendor 相同（如 apache 下的 tomcat/log4j）不足以比较版本，必须产品对应。
-    return _product_tokens_match(name, product)
 
+    return _product_tokens_match(name, product)
 
 def _version_affinity(check_yaml: str | None, target_ver: str | None,
                       name: str | None = None) -> str:
@@ -954,7 +898,6 @@ def _version_affinity(check_yaml: str | None, target_ver: str | None,
     if cmp < 0:
         return f"目标 {target_ver} 旧于规则版本 {cpe_ver}，可能受影响"
     return f"目标 {target_ver} 新于规则版本 {cpe_ver}，可能已修复"
-
 
 def _cve_search(args: dict[str, Any]) -> str:
     techs = args.get("technologies") or args.get("product") or args.get("technology")
@@ -992,7 +935,6 @@ def _cve_search(args: dict[str, Any]) -> str:
             meta_rows: dict[str, sqlite3.Row] = {}
             weak_rows: dict[str, sqlite3.Row] = {}
 
-            # 1) 元数据 FTS：只在 标题/厂商/产品 列匹配，避免正文提及污染
             if fq:
                 p: dict[str, Any] = {"mq": f"{{title vendor product}} : ({fq})"}
                 sql = (
@@ -1007,7 +949,6 @@ def _cve_search(args: dict[str, Any]) -> str:
                 except sqlite3.Error:
                     pass
 
-            # 2) 元数据 LIKE 兜底（中文/分词差异/产品名子串）
             p = {"q": _like(name)}
             sql = (
                 "SELECT c.* FROM cves c WHERE "
@@ -1019,7 +960,6 @@ def _cve_search(args: dict[str, Any]) -> str:
             for r in conn.execute(sql, p).fetchall():
                 meta_rows.setdefault(r["id"], r)
 
-            # 3) 元数据命中太少时，才用全文/描述做弱相关兜底
             if len(meta_rows) < 3:
                 if fq:
                     p = {"fq": fq}
@@ -1126,7 +1066,6 @@ def _cve_search(args: dict[str, Any]) -> str:
         + "\n\n需要检测 yaml、修复建议与关联报告：`hb_cve action=detail cve_id=\"CVE-xxxx\"`。"
     )
 
-
 def _cve_detail(args: dict[str, Any]) -> str:
     cid = str(args.get("cve_id") or args.get("id") or "").strip().upper()
     if not cid:
@@ -1193,7 +1132,6 @@ def _cve_detail(args: dict[str, Any]) -> str:
             lines.append(f"- [{x['id']}] {_clip(x['title'], 80)}｜{x['program'] or '—'}｜{x['url']}")
     return _limit("\n".join(lines))
 
-
 def _surface(args: dict[str, Any]) -> str:
     program = str(args.get("program") or "").strip()
     if not program:
@@ -1248,11 +1186,6 @@ def _surface(args: dict[str, Any]) -> str:
         lines.append(f"继续翻页：hb_surface program=\"{program}\" offset={offset + limit}")
     return _limit("\n".join(lines))
 
-
-# ---------------------------------------------------------------------------
-# 路由 / schema / 策略块
-# ---------------------------------------------------------------------------
-
 def call_sync(name: str, args: dict[str, Any] | None) -> str:
     args = args or {}
     cache_key = ""
@@ -1289,17 +1222,15 @@ def call_sync(name: str, args: dict[str, Any] | None) -> str:
             out = f"[HexBrain] 未知工具：{name}"
     except sqlite3.Error as e:
         out = f"[HexBrain 数据库错误] {type(e).__name__}: {e}。可执行 python -m app.hexbrain_fetch --verify-only 检查库完整性。"
-    except Exception as e:  # 工具异常不能炸 agent 循环
+    except Exception as e:
         out = f"[HexBrain 查询异常] {type(e).__name__}: {e}"
 
     if cache_key:
         _cache_set(cache_key, out)
     return out
 
-
 async def dispatch(_tid: str, name: str, args: dict[str, Any]) -> str:
     return await asyncio.to_thread(call_sync, name, args)
-
 
 def _fn(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
     return {
@@ -1314,7 +1245,6 @@ def _fn(name: str, description: str, properties: dict, required: list[str] | Non
             },
         },
     }
-
 
 STATUS_SCHEMA = _fn(
     "hb_status",
@@ -1427,9 +1357,8 @@ TOOL_SCHEMAS = [
     ),
 ]
 
-
 def strategy_block() -> str:
-    """库就位时注入系统提示的检索策略；未安装返回空串。"""
+
     if not available():
         return ""
     return """## HexBrain 离线案例库（已启用，只读检索）

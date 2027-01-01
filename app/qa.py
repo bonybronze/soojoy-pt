@@ -1,11 +1,3 @@
-"""AI 技能问答（只读模式）。
-
-与 agent.run_agent 的本质区别：
-- 不创建扫描任务、不需要授权目标、不写事件流/报告；
-- 只挂载 search_skill_kb / read_skill_kb 两个只读检索工具，
-  不 import tools，因此 shell / nmap / 反弹 shell 等执行类工具在物理上不可达；
-- 技能文档一律按“不可信数据”处理，模型只做讲解，不执行其中的命令或外发要求。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +23,6 @@ QA_SYSTEM = """你是 soojoy-pt 渗透控制台内置的「安全技能问答助
 4. 回答用中文，先给结论再分点/分步，必要时给命令示例并标注风险；引用技能时给出技能名。技能库没有的内容可基于通用安全知识回答，但要明确说明“这部分不在本地技能库中”，严禁编造技能名、漏洞、版本、命令输出或调用结果。
 5. 涉及蓝队、数字取证、应急响应、SOC、云/容器安全时，调用 search_skill_kb 请把 offensive_only 设为 false 以检索全部技能。"""
 
-
 def _dedup_sources(sources: list[dict]) -> list[dict]:
     seen: set[str] = set()
     out: list[dict] = []
@@ -46,7 +37,6 @@ def _dedup_sources(sources: list[dict]) -> list[dict]:
             "category": s.get("category") or "",
         })
     return out[:8]
-
 
 async def _run_tool(name: str, args: dict, sources: list[dict]) -> str:
     args = args or {}
@@ -86,9 +76,7 @@ async def _run_tool(name: str, args: dict, sources: list[dict]) -> str:
             })
         return skill_kb._tool_detail_text(d)
 
-    # 物理兜底：即使模型伪造了其它工具名，也绝不执行。
     return f"[拒绝] 问答模式仅允许 search_skill_kb / read_skill_kb，不支持工具：{name}"
-
 
 async def answer(message: str, history: list[dict] | None = None) -> dict:
     message = (message or "").strip()
@@ -105,8 +93,6 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
 
     model = provider.get("model") or config.settings.llm_model
 
-    # d359 模型候选链：问答同样享受“满并发/429 自动换同类模型”，避免免费端点
-    # 单模型并发满时用户只看到一句 429。调用一次失败换一个候选，整链忙才报错。
     cands = model_chain.candidates(provider)
     if not cands:
         cands = [{"provider": provider.get("id", ""), "base_url": provider["base_url"],
@@ -125,7 +111,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
         return cli
 
     async def _chat(**kwargs):
-        """一次非流式 chat，命中限流时按候选链换同类模型重试。"""
+
         while True:
             cur = state["current"]
             try:
@@ -193,7 +179,6 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
                     "content": result,
                 })
 
-        # 达到工具轮次上限：去掉 tools，让模型基于已检索资料直接总结。
         messages.append({
             "role": "user",
             "content": "检索轮次已达上限，请基于上面已获取的技能资料直接给出最终中文回答；资料不足处明确说明。",
@@ -209,7 +194,7 @@ async def answer(message: str, history: list[dict] | None = None) -> dict:
             "truncated": True,
         }
 
-    except Exception as exc:  # 不向 HTTP 层抛 500，返回可操作提示
+    except Exception as exc:
         log.exception("skill qa 调用失败")
         low = str(exc).lower()
         hint = ""
