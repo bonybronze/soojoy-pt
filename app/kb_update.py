@@ -717,13 +717,12 @@ def _auto_enabled() -> bool:
 
 def _next_run_ts(now: float | None = None) -> float:
     now = now or time.time()
+    hour = int(os.getenv("KB_UPDATE_HOUR", "4").strip() or 4)
+    minute = int(os.getenv("KB_UPDATE_MINUTE", "10").strip() or 10)
     d = datetime.fromtimestamp(now)
-    target = d + timedelta(days=7)
-
-    days = (7 - target.weekday()) % 7 or 7
-    nxt = (target + timedelta(days=days)).replace(hour=3, minute=30, second=0, microsecond=0)
+    nxt = d.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if nxt.timestamp() <= now:
-        nxt += timedelta(days=7)
+        nxt += timedelta(days=1)
     return nxt.timestamp()
 
 async def run(task: str, force: bool = False, log: list[str] | None = None) -> dict[str, Any]:
@@ -793,7 +792,7 @@ async def run_all_background(force_hexbrain: bool = False) -> dict[str, Any]:
 async def scheduler() -> None:
 
     if not _auto_enabled():
-        _log("KB_AUTO_UPDATE=0，周更调度未启动")
+        _log("KB_AUTO_UPDATE=0，日更调度未启动")
         return
     await asyncio.sleep(120)
     state = load_state()
@@ -807,13 +806,17 @@ async def scheduler() -> None:
     while True:
         state = load_state()
         nxt = float(state.get("next_run") or 0) or _next_run_ts()
+        if nxt - time.time() > 90000:
+            nxt = _next_run_ts()
+            state["next_run"] = nxt
+            _save_state(state)
         if nxt > time.time():
             await asyncio.sleep(min(3600, max(60, nxt - time.time())))
             continue
         try:
             await run_all_background()
         except Exception as e:
-            _log(f"周更失败：{e}")
+            _log(f"日更失败：{e}")
         state = load_state()
         state["next_run"] = _next_run_ts()
         _save_state(state)
