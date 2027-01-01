@@ -362,7 +362,17 @@ def fetch_manifest() -> dict:
     global ACTIVE_BASE
     raw = None
     last_err: Exception | None = None
-    for base in RELEASE_BASES:
+    cands: list[str] = []
+    try:
+        from . import mirrors
+
+        cands = list(mirrors.bases("update"))
+    except Exception:
+        cands = []
+    for b in RELEASE_BASES:
+        if b not in cands:
+            cands.append(b)
+    for base in cands:
         try:
             raw = _http_get(base + "manifest.json?t=" + str(int(time.time())), timeout=6)
             ACTIVE_BASE = base

@@ -370,11 +370,24 @@ async def _run_skills(log: list[str]) -> dict[str, Any]:
     if imported == 0:
 
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=180.0), follow_redirects=True) as c:
-                man = (await c.get(SKILLS_PACK_MANIFEST)).json()
-            url = man.get("url") or SKILLS_PACK_MANIFEST.rsplit("/", 1)[0] + "/skills-pack.zip"
+            man: dict[str, Any] = {}
+            man_url = ""
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=180.0), follow_redirects=True) as c:
+                for u in _skills_manifests():
+                    log.append(f"· 读取技能包清单 {u}")
+                    try:
+                        obj = (await c.get(u)).json()
+                        if isinstance(obj, dict) and obj.get("url"):
+                            man = obj
+                            man_url = u
+                            break
+                    except Exception as e:
+                        log.append(f"· 清单不可用：{type(e).__name__}")
+            if not man:
+                raise RuntimeError("技能包清单全部不可用")
+            url = man.get("url") or "skills-pack.zip"
             if not str(url).startswith("http"):
-                url = SKILLS_PACK_MANIFEST.rsplit("/", 1)[0] + "/" + str(url).lstrip("/")
+                url = man_url.rsplit("/", 1)[0] + "/" + str(url).lstrip("/")
             log.append(f"· 下载站点技能包 {url}")
             tmp_zip = SKILLS_INCOMING / ".skills-pack.zip.tmp"
             sha, size = await _download(url, tmp_zip, max_bytes=120 * 1024 * 1024)
@@ -454,18 +467,51 @@ def _count_jsonl_gz(path: Path, hash_gz: bool = True) -> tuple[int, str]:
                     count += 1
     return count, h.hexdigest()
 
+def _mirror_urls(channel: str, tail: str) -> list[str]:
+    try:
+        from . import mirrors
+
+        return mirrors.manifest_urls(channel, tail)
+    except Exception:
+        return []
+
+def _cve_manifests() -> list[str]:
+    out = _mirror_urls("cve", "manifest.json")
+    if CVE_MANIFEST_URL not in out:
+        out.append(CVE_MANIFEST_URL)
+    return out
+
+def _skills_manifests() -> list[str]:
+    out = _mirror_urls("skills", "skills-pack.json")
+    if SKILLS_PACK_MANIFEST not in out:
+        out.append(SKILLS_PACK_MANIFEST)
+    return out
+
 async def _run_cve(log: list[str]) -> dict[str, Any]:
-    log.append(f"· 读取清单 {CVE_MANIFEST_URL}")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=60.0), follow_redirects=True) as c:
-        r = await c.get(CVE_MANIFEST_URL)
-        r.raise_for_status()
-        man = r.json()
+    cands = _cve_manifests()
+    man: dict[str, Any] = {}
+    man_url = ""
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=60.0), follow_redirects=True) as c:
+        for u in cands:
+            log.append(f"· 读取清单 {u}")
+            try:
+                r = await c.get(u)
+                r.raise_for_status()
+                obj = r.json()
+                if isinstance(obj, dict) and obj.get("sha256"):
+                    man = obj
+                    man_url = u
+                    break
+            except Exception as e:
+                log.append(f"· 清单不可用：{type(e).__name__}")
+        if not man:
+            return {"ok": False, "detail": _cve_stats(), "error": "全部清单地址不可用，保留旧库"}
     version = str(man.get("version") or "")
     want_sha = str(man.get("sha256") or "").lower()
     want_count = int(man.get("count") or 0)
     url = str(man.get("url") or "cve_db.jsonl.gz")
     if not url.startswith("http"):
-        url = CVE_MANIFEST_URL.rsplit("/", 1)[0] + "/" + url.lstrip("/")
+        url = man_url.rsplit("/", 1)[0] + "/" + url.lstrip("/")
     local_meta_path = CVE_ROOT / "meta.json"
     local_meta: dict[str, Any] = {}
     if local_meta_path.is_file():
