@@ -3208,6 +3208,11 @@ function setUpdateDot(on, latest, current) {
     }
   });
 
+  if (!on) {
+    const tip = $("tc-update-tip");
+    if (tip) tip.remove();
+  }
+
   const navBtn = document.querySelector('.nav-item[data-view="settings"]');
   if (navBtn) {
     navBtn.classList.toggle("has-update", !!on);
@@ -3363,9 +3368,13 @@ function waitHealthyThenReload(last) {
       clearInterval(upHealthTimer);
       upHealthTimer = null;
       $("up-progress").hidden = true;
-      toast("更新完成，当前版本 " + (last.to || last.latest || ""), "ok", 6000);
+      saveUpdateDotCache(false, "", "");
+      const staleTip = $("tc-update-tip");
+      if (staleTip) staleTip.remove();
+      toast("更新完成，当前版本 " + (last.to || last.latest || "") + "，页面即将刷新", "ok", 4000);
       checkUpdate(false).catch(() => {});
       loadBackups().catch(() => {});
+      setTimeout(() => { location.reload(); }, 1500);
     } catch {
       if (n > 45) {
         clearInterval(upHealthTimer);
