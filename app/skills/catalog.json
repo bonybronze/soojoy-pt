@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "source": "usestrix/strix-agent 1.8.1 skills + C:\\strix 专项指令（仅授权目标使用）",
-  "count": 96,
+  "source": "SOOJOY.AI 渗透技能库（自研维护）+ 专项指令（仅授权目标使用）",
+  "count": 97,
   "groups": [
     {
       "group": "侦察扫描",
@@ -842,6 +842,15 @@
           "cn": "沙箱 Python 执行",
           "desc": "在 SDK 沙箱内跑 Python，可用内置代理模块做自动化",
           "file": "SOOJOY_AI/tooling/python.md",
+          "auto": false
+        },
+        {
+          "id": "metasploit",
+          "kind": "skill",
+          "group": "其他工具与内部流程",
+          "cn": "Metasploit 利用链",
+          "desc": "指纹到模块映射、check 先行、payload 与 handler 配对、会话取证与清场（本控制台 msf_* 工具链）",
+          "file": "SOOJOY_AI/tooling/metasploit.md",
           "auto": false
         }
       ]
@@ -1767,6 +1776,15 @@
       "skills": [
         "internal_network"
       ],
+      "auto": false
+    },
+    {
+      "id": "metasploit",
+      "kind": "skill",
+      "group": "其他工具与内部流程",
+      "cn": "Metasploit 利用链",
+      "desc": "指纹到模块映射、check 先行、payload 与 handler 配对、会话取证与清场（本控制台 msf_* 工具链）",
+      "file": "SOOJOY_AI/tooling/metasploit.md",
       "auto": false
     }
   ]
