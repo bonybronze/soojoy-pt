@@ -2360,10 +2360,11 @@ function updateTaskFollowupButton() {
   const btn = $("btn-task-followup");
   if (!btn || !state.taskId) return;
   const t = (state.tasks || []).find((x) => x.id === state.taskId);
-  const busy = t && ["running", "queued"].includes(t.status);
-  btn.disabled = !!busy;
+  const busy = !!(t && ["running", "queued"].includes(t.status));
+  btn.disabled = false;
+  btn.dataset.busy = busy ? "1" : "0";
   btn.title = busy
-    ? "任务仍在运行：可先「停止」中断，结束后再续测"
+    ? "原任务仍在运行：点这里会按现有记录另起一个续测任务，原任务不受影响；如需先中断请点「■ 中断」"
     : "基于该任务的报告/执行记录继续测试；已停止、失败或被中断的任务也可续";
 }
 function regenerateReport(tid, hooks = {}) {
@@ -2432,8 +2433,12 @@ function bindTasks() {
     sendTaskNotify(state.taskId, $("btn-task-notify"));
   });
   $("btn-task-followup").addEventListener("click", () => {
+    const b = $("btn-task-followup");
     if (!state.taskId) { toast("请先选择左侧任务", "warn"); return; }
-    continueTaskFrom(state.taskId, { btn: $("btn-task-followup") });
+    if (b && b.dataset.busy === "1") {
+      toast("原任务仍在运行：按现有记录另起一个续测任务，原任务不中断", "info", 4200);
+    }
+    continueTaskFrom(state.taskId, { btn: b });
   });
 }
 
@@ -2614,17 +2619,21 @@ function fuInlineBtn(tid) {
     + `title="基于本次报告/执行记录继续测试；已停止、失败或被中断的任务也可续">↻ 继续测试</button>`;
 }
 async function launchFollowupStream(newTid, target, sourceTid, tier) {
+  if (!newTid) { toast("续测任务未创建成功，请重试", "err", 6000); return; }
   state.scanTid = newTid;
   state.termTaskTid = newTid;
 
-  setScanRunning(true);
+  try { setScanRunning(true); } catch {  }
   closeOverlays();
   try { tcEcho("followup " + (target || "")); } catch {  }
   try { tcSys(`▶ 续测启动：${target || ""} · ${tier || "deep"}档 · 来源任务 ${sourceTid || "-"}`); } catch {  }
   TC.running = true;
   setTcRunningUI(true);
   $("tc-state").textContent = "续测执行中…";
-  try { openStream(newTid, tcScanTerm, scanHooks()); } catch {  }
+  try { openStream(newTid, tcScanTerm, scanHooks()); }
+  catch (e) {
+    try { tcSys("⚠ 实时输出未连上（" + ((e && e.message) ? e.message : e) + "）：任务已在后台开始，可到「任务」查看事件回放，或点「继续测试」重连。"); } catch {  }
+  }
   setTimeout(focusTcInput, 320);
 }
 async function continueTaskFrom(tid, opts = {}) {
@@ -2749,7 +2758,17 @@ const FollowupUI = {
         this.selectedTid = "";
         this.renderMeta(null);
       }
-    } catch {  }
+    } catch (e) {
+      if (seq !== this.seq) return;
+      this.reports = [];
+      sel.innerHTML = '<option value="">（报告读取失败，点「刷新报告」重试）</option>';
+      this.selectedTid = "";
+      this.renderMeta(null);
+      const why = (e && e.message) ? e.message : String(e);
+      const box = $("fu-meta");
+      if (box) box.innerHTML = '<span class="fu-chip">报告列表读取失败：' + esc(why) + '</span>';
+      toast("报告列表读取失败：" + why, "err", 6000);
+    }
   },
   select(tid) {
     this.selectedTid = tid || "";
@@ -2782,7 +2801,7 @@ const FollowupUI = {
     const tid = this.selectedTid;
     const err = $("fu-error");
     err.textContent = "";
-    if (!tid) { err.textContent = "请先选择一份历史报告。"; return; }
+    if (!tid) { err.textContent = "请先选择一份历史报告。"; toast("请先选择一份历史报告", "warn"); return; }
     const btn = $("fu-run-auto");
     btn.disabled = true;
     btn.textContent = "正在创建二次渗透任务…";
