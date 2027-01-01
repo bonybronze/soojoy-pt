@@ -15,6 +15,7 @@ from . import config, events, skill_kb
 from .runtime_settings import runtime
 
 ROOT = Path(os.getenv("SKILL_DRAFTS_DIR", str(Path(config.settings.data_dir) / "skill-drafts")))
+LAST_RUN = ROOT / "last-run.json"
 MAX_DRAFTS = int(os.getenv("SKILL_DRAFTS_MAX", "60"))
 MIN_TOOL_STEPS = int(os.getenv("SKILL_DRAFT_MIN_STEPS", "3"))
 _ENABLED = os.getenv("SKILL_DRAFT", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -29,6 +30,28 @@ _SYSTEM = """你是渗透测试知识沉淀助手。根据一次真实任务的�
 4. 正文 40-120 行，命令用代码块，关键判断条件写清楚。
 5. 如果这次没有可复用的东西（纯失败、被蜜罐急停、目标无关），只输出一行：NO_DRAFT
 只输出 SKILL.md 内容，不要任何解释。"""
+
+def _record_last(tid: str, result: str, reason: str = "") -> None:
+    try:
+        LAST_RUN.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LAST_RUN.with_suffix(".tmp")
+        tmp.write_text(json.dumps({
+            "tid": tid,
+            "at": time.time(),
+            "at_str": time.strftime("%Y-%m-%d %H:%M", time.localtime()),
+            "result": result,
+            "reason": str(reason or "")[:300],
+        }, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, LAST_RUN)
+    except OSError:
+        pass
+
+def last_run() -> dict[str, Any]:
+    try:
+        data = json.loads(LAST_RUN.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 def _slug(text: str) -> str:
     s = re.sub(r"[^\w\u4e00-\u9fff.\-]+", "-", (text or "").strip().lower()).strip("-")
@@ -71,7 +94,7 @@ def list_drafts() -> dict[str, Any]:
             "lines": body.count("\n") + 1,
         })
     return {"ok": True, "enabled": _ENABLED, "total": len(items), "items": items,
-            "root": str(ROOT), "min_steps": MIN_TOOL_STEPS}
+            "root": str(ROOT), "min_steps": MIN_TOOL_STEPS, "last": last_run()}
 
 def _safe_dir(slug: str) -> Path | None:
     if not re.fullmatch(r"[\w\u4e00-\u9fff][\w\u4e00-\u9fff.\-]{0,80}", slug or ""):
@@ -104,52 +127,66 @@ def reject(slug: str) -> dict[str, Any]:
     shutil.rmtree(d, ignore_errors=True)
     return {"ok": True, "slug": slug, "total": len(_draft_dirs())}
 
-def _digest(tid: str) -> tuple[str, dict[str, Any]]:
+def _digest(tid: str) -> tuple[str, dict[str, Any], int]:
 
     meta = (events.manager.get(tid) or {}).get("meta") or {}
     hist = events.manager.history(tid) or []
-    lines: list[str] = []
-    tools: list[str] = []
+    groups: list[dict[str, Any]] = []
+    cur: dict[str, Any] | None = None
     for ev in hist:
         et = ev.get("type") or ""
         data = ev.get("data") or {}
         if et == "tool.call":
-            name = data.get("name")
+            name = str(data.get("name") or "")
             args = data.get("arguments") or {}
-            tools.append(str(name))
             key = ""
-            for k in ("command", "target", "query", "paths", "url"):
+            for k in ("command", "target", "query", "paths", "url", "host_id", "skill", "ws_url"):
                 if args.get(k):
-                    key = f" {k}={str(args.get(k))[:160]}"
+                    key = f"{k}={str(args.get(k))[:300]}"
                     break
-            lines.append(f"- 调用 {name}{key}")
-        elif et == "tool.result":
-            out = str(data.get("output") or data.get("result") or "")
-            if out:
-                lines.append(f"  结果：{' '.join(out.split())[:300]}")
-        elif et in ("agent.message", "assistant"):
-            txt = str(data.get("content") or data.get("text") or "")
-            if txt:
-                lines.append(f"- 分析：{' '.join(txt.split())[:220]}")
+            cur = {"name": name, "arg": key, "out": [], "rc": None, "timeout": False}
+            groups.append(cur)
+        elif et == "tool.output" and cur is not None:
+            chunk = str(data.get("chunk") or "")
+            if chunk:
+                cur["out"].append(chunk)
+        elif et == "tool.result" and cur is not None:
+            cur["rc"] = data.get("rc")
+            cur["timeout"] = bool(data.get("timed_out"))
+            cur = None
+    lines: list[str] = []
+    evidenced = 0
+    calls = [g for g in groups if g.get("name")]
+    for g in calls[-60:]:
+        lines.append(f"- 调用 {g['name']} {g['arg']}".rstrip())
+        body = " ".join("".join(g.get("out") or []).split())
+        if body:
+            evidenced += 1
+            rc = g.get("rc")
+            tag = "超时" if g.get("timeout") else (f"rc={rc}" if rc not in (None, "") else "rc未知")
+            lines.append(f"  输出（{tag}）：{body[:800]}")
+        else:
+            lines.append("  输出：无（命令无回显或失败）")
+    names = list(dict.fromkeys(str(g["name"]) for g in calls))
     summary = (
         f"目标：{meta.get('target') or '(未知)'}\n"
         f"模式：{meta.get('mode') or 'agent'}\n"
         f"状态：{meta.get('status') or ''}　蜜罐急停：{bool(meta.get('honeypot'))}\n"
-        f"工具调用 {len(tools)} 次：" + "、".join(dict.fromkeys(tools))[:300] + "\n\n"
-        "执行记录（节选）：\n" + "\n".join(lines[-120:])
+        f"工具调用 {len(calls)} 次（有真实输出的 {evidenced} 次）：" + "、".join(names)[:300] + "\n\n"
+        "执行记录（命令与真实输出成对，节选）：\n" + "\n".join(lines[-160:])
     )
-    return summary[:16000], meta
+    return summary[:20000], meta, evidenced
 
-async def maybe_create(tid: str) -> dict[str, Any]:
+async def _create(tid: str) -> dict[str, Any]:
 
     if not _ENABLED:
         return {"ok": False, "skipped": "SKILL_DRAFT=0"}
     meta = (events.manager.get(tid) or {}).get("meta") or {}
     if meta.get("honeypot"):
         return {"ok": False, "skipped": "蜜罐急停，不沉淀"}
-    summary, meta = await asyncio.to_thread(_digest, tid)
-    if summary.count("- 调用 ") < MIN_TOOL_STEPS:
-        return {"ok": False, "skipped": f"工具调用不足 {MIN_TOOL_STEPS} 次"}
+    summary, meta, evidenced = await asyncio.to_thread(_digest, tid)
+    if evidenced < MIN_TOOL_STEPS:
+        return {"ok": False, "skipped": f"有真实输出的工具调用不足 {MIN_TOOL_STEPS} 次（本次 {evidenced} 次）"}
     provider = runtime.active_provider()
     if not provider.get("api_key"):
         return {"ok": False, "skipped": "未配置 AI 厂商"}
@@ -200,6 +237,19 @@ async def maybe_create(tid: str) -> dict[str, Any]:
         return {"ok": False, "error": f"草稿写入失败：{e}"}
     events.manager.emit(tid, "skill.draft", {"slug": slug, "title": name or slug})
     return {"ok": True, "slug": slug, "title": name or slug, "total": len(_draft_dirs())}
+
+async def maybe_create(tid: str) -> dict[str, Any]:
+    try:
+        res = await _create(tid)
+    except Exception as e:
+        res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    if res.get("ok"):
+        _record_last(tid, "ok", f"已生成草稿 {res.get('slug') or ''}".strip())
+    elif res.get("error"):
+        _record_last(tid, "error", str(res.get("error")))
+    else:
+        _record_last(tid, "skipped", str(res.get("skipped") or ""))
+    return res
 
 def format_drafts_for_ai() -> str:
 

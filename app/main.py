@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import access_hosts, agent, auth_store, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, proxy_manager, qa, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
+from . import access_hosts, agent, auth_store, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, preflight, proxy_manager, qa, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -443,6 +443,15 @@ async def chat(body: ChatIn):
         mode="agent",
         command=prompt or f"skills:{preset or ','.join(skills)}",
     )
+    try:
+        snap = await preflight.build(target, skills, preset, "expert")
+        events.manager.update_meta(
+            tid, preflight=snap.get("summary") or "",
+            preflight_blockers=snap.get("blockers") or [],
+            preflight_repairs=snap.get("repairs") or [],
+        )
+    except Exception:
+        pass
     _spawn(agent.run_agent(
         tid, target, prompt,
         skill_ids=skills, preset=preset, tier=tier, turns=turns,
@@ -571,6 +580,16 @@ async def kb_update_now(body: KbUpdateIn):
         return JSONResponse({"ok": False, "error": f"未知任务：{task}"}, status_code=400)
     asyncio.create_task(kb_update.run(task, force=body.force))
     return {"ok": True, "started": task or "all", "note": "已在后台开始，刷新本页查看进度"}
+
+@app.get("/api/preflight")
+async def preflight_check(target: str = "", skills: str = "", preset: str = "", ui_mode: str = ""):
+
+    sk = [s.strip() for s in (skills or "").split(",") if s.strip()]
+    return await preflight.build(target, sk, preset, ui_mode)
+
+@app.get("/api/preflight/last")
+async def preflight_last():
+    return await asyncio.to_thread(preflight.last)
 
 @app.get("/api/honeypot/stats")
 async def honeypot_stats_api():

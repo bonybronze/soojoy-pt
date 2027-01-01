@@ -2152,6 +2152,46 @@ function aiClearAll() {
   aiEnsureSet().clear();
   renderAiSkillList();
 }
+async function runPreflight(target, skills, preset, uiMode) {
+  try {
+    const q = "target=" + encodeURIComponent(target || "")
+      + "&skills=" + encodeURIComponent((skills || []).join(","))
+      + "&preset=" + encodeURIComponent(preset || "")
+      + "&ui_mode=" + encodeURIComponent(uiMode || "");
+    return await api("/api/preflight?" + q);
+  } catch (e) {
+    return null;
+  }
+}
+function preflightToast(pf) {
+  if (!pf) return "";
+  const parts = ["库自检：" + (pf.summary || "")];
+  if (pf.repairs && pf.repairs.length) {
+    parts.push("已在后台自动补齐 " + pf.repairs.length + " 项（" + pf.repairs.join("、") + "）");
+  } else {
+    const bad = (pf.items || []).filter((i) => i.status === "stale" || i.status === "missing");
+    if (bad.length) parts.push("待更新：" + bad.map((i) => i.name).join("、"));
+  }
+  return parts.join("；");
+}
+function novicePreflightLine(pf) {
+  if (!pf) return "";
+  const m = {};
+  (pf.items || []).forEach((i) => { m[i.id] = i; });
+  const bits = [];
+  if (m.cve) bits.push("漏洞库 " + m.cve.count_text);
+  if (m.skills) bits.push("打法 " + m.skills.count_text);
+  if (m.honeypot) bits.push("蜜罐指纹 " + m.honeypot.count_text);
+  if (m.hexbrain) bits.push("案例 " + m.hexbrain.count_text);
+  let s = "开跑前自检：" + (bits.length ? "可用 " + bits.join("，") : "库还没就绪") + "。";
+  if (pf.repairs && pf.repairs.length) {
+    s += "有 " + pf.repairs.length + " 项数据旧了，我已经在后台自动补，不影响这一轮。";
+  }
+  const self = m.selflearn;
+  const mt = self ? String(self.count_text || "").match(/待审草稿 (\d+) 份/) : null;
+  if (mt && parseInt(mt[1], 10) > 0) s += "另外我自学了 " + mt[1] + " 条打法，等你点通过。";
+  return s;
+}
 async function startAiScan() {
   const url = $("scan-url").value.trim();
   const err = $("scan-error");
@@ -2168,6 +2208,14 @@ async function startAiScan() {
   const lhost = ($("ai-lhost")?.value || "").trim();
   const lportRaw = parseInt(($("ai-lport")?.value || "").trim(), 10);
   const lport = Number.isFinite(lportRaw) && lportRaw > 0 ? lportRaw : null;
+
+  const pf = await runPreflight(url, skills, preset, "expert");
+  if (pf && pf.blockers && pf.blockers.length) {
+    err.textContent = pf.blockers.join("；");
+    toast(pf.blockers.join("；"), "err", 7000);
+    return;
+  }
+  if (pf) toast(preflightToast(pf), "ok", 7000);
 
   setScanRunning(true);
   const stepsCard = $("scan-steps-card");
@@ -9789,6 +9837,18 @@ const NoviceUI = {
     let chat;
     try {
       const skills = (typeof AI_DEFAULT_SKILLS !== "undefined" && Array.isArray(AI_DEFAULT_SKILLS)) ? AI_DEFAULT_SKILLS : [];
+      const pf = await runPreflight(t, skills, "", "novice");
+      if (pf && pf.blockers && pf.blockers.length) {
+        wait.bubble.textContent = pf.blockers.join("；");
+        const bk = document.createElement("button");
+        bk.className = "btn primary sm"; bk.style.marginTop = "10px"; bk.textContent = "去配置 AI";
+        bk.addEventListener("click", () => { switchUiMode("expert"); setTimeout(() => Onboard.openEdit(), 260); });
+        wait.bubble.appendChild(document.createElement("br"));
+        wait.bubble.appendChild(bk);
+        this.scroll();
+        return;
+      }
+      if (pf) wait.bubble.textContent += " " + novicePreflightLine(pf);
       chat = await api("/api/chat", {
         method: "POST",
         body: JSON.stringify({
