@@ -18,7 +18,7 @@ KEY_PATH = DATA_DIR / ".hosts.key"
 _LOCK = threading.RLock()
 _AUDIT_MAX = 800
 
-KINDS = {"ssh", "winrm", "webshell", "revshell"}
+KINDS = {"ssh", "winrm", "webshell", "revshell", "vuln"}
 CHANNELS = {"regular", "temp"}
 STATUSES = {"pending", "active", "archived", "cleaned"}
 

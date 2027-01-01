@@ -1,10 +1,11 @@
 import asyncio
 import re
 import shlex
+import time
 
 from . import (
-    access_hosts, config, cve_db, events, guard, hexbrain, honeypot, kbgate, ledger_tools, msf, noise,
-    revshell, selfnet, shell_stream, skill_kb, skills_lib,
+    access_hosts, batch, config, cve_db, events, guard, hexbrain, honeypot, kbgate, ledger_tools, msf,
+    noise, revshell, selfnet, shell_stream, skill_kb, skills_lib,
 )
 from .kali import TOOL_PACKAGES, kali
 
@@ -226,6 +227,29 @@ TOOL_SCHEMAS = [
                     },
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "batch_vuln_verify",
+            "description": (
+                "批量漏洞复验：客户给出准确 CVE 编号和一批目标（IP/域名/CIDR），对每个目标逐个判定该漏洞是否仍可利用。"
+                "自动完成：目标解析与自动加白、存活探测、按编号取 payload（本地库 → nuclei 模板 → MSF 模块 check → 现写探针）、"
+                "限速批量执行、判定可利用/已修复/无法确认/不可达，命中可直接复用的通道自动写入维护列表。"
+                "当用户说“测一下这几个漏洞修没修”“批量验一下 CVE-xxxx”时调用；单目标深挖仍用普通渗透流程。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cves": {"type": "string", "description": "CVE 编号，多个用逗号或换行分隔，如 CVE-2021-44228,CVE-2017-0144"},
+                    "targets": {"type": "string", "description": "目标清单原文，每行一个 IP/域名/CIDR，可直接粘贴客户 txt 内容"},
+                    "customer": {"type": "string", "description": "客户名称（可选，报告留痕用）"},
+                    "auth_no": {"type": "string", "description": "授权书编号（可选，报告留痕用）"},
+                    "concurrency": {"type": "integer", "description": "同时探测的目标数，默认 2，最大 6"},
+                },
+                "required": ["cves", "targets"],
             },
         },
     },
@@ -700,9 +724,43 @@ async def _cve_lookup(_tid: str, args: dict) -> str:
 
     query = str(args.get("query") or "").strip()
     if not query:
-        return "[错误] cve_lookup 需要 query（产品/组件/关键词）。"
-    res = await asyncio.to_thread(cve_db.lookup, query)
+        return "[错误] cve_lookup 需要 query（CVE 编号，或产品/组件/关键词）。"
+    res = await asyncio.to_thread(cve_db.lookup_any, query)
     return cve_db.format_for_ai(res)
+
+async def _batch_vuln_verify(tid: str, args: dict) -> str:
+    cves = str(args.get("cves") or "").strip()
+    targets = str(args.get("targets") or "").strip()
+    if not cves or not targets:
+        return "[错误] batch_vuln_verify 需要 cves（编号）与 targets（目标清单）。"
+    res = await batch.start(
+        cves, targets,
+        customer=str(args.get("customer") or ""),
+        auth_no=str(args.get("auth_no") or ""),
+        concurrency=int(args.get("concurrency") or 2),
+    )
+    if not res.get("ok"):
+        return f"[错误] 批量复验未启动：{res.get('error')}"
+    bid = res["batch"]["id"]
+    events.manager.emit(tid, "batch.start", {
+        "batch_id": bid, "cves": res["batch"]["cves"], "targets": len(res["batch"]["targets"]),
+    })
+    deadline = time.time() + 3000
+    last = 0
+    while time.time() < deadline:
+        await asyncio.sleep(3)
+        cur = batch.get(bid) or {}
+        done = len(cur.get("rows") or [])
+        if done != last:
+            last = done
+            events.manager.emit(tid, "batch.progress", {
+                "batch_id": bid, "checks": done,
+                "stats": batch._stats(cur) if cur else {},
+            })
+        if cur.get("status") in ("done", "stopped", "error"):
+            break
+    final = batch.get(bid) or {}
+    return batch.summary_text(final)
 
 async def dispatch(tid: str, name: str, args: dict) -> str:
 
@@ -729,6 +787,8 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             result = await _report_honeypot(tid, args)
         elif name == "cve_lookup":
             result = await _cve_lookup(tid, args)
+        elif name == "batch_vuln_verify":
+            result = await _batch_vuln_verify(tid, args)
         elif name == "host_exec":
             result = await _host_exec(tid, args)
         elif name == "hb_status" or name.startswith("hb_"):

@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import access_hosts, agent, auth_store, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, preflight, proxy_manager, qa, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
+from . import access_hosts, agent, auth_store, batch, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, preflight, proxy_manager, qa, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -635,6 +635,50 @@ async def quick_scan(body: ScanIn):
         vuln_scripts=body.vuln_scripts, ai_summary=body.ai_summary,
     ))
     return {"ok": True, "task_id": tid}
+
+class BatchIn(BaseModel):
+    cves: str = ""
+    targets: str = ""
+    customer: str = ""
+    auth_no: str = ""
+    concurrency: int = 2
+
+@app.post("/api/batch")
+async def batch_start(body: BatchIn):
+    res = await batch.start(
+        body.cves, body.targets, customer=body.customer, auth_no=body.auth_no,
+        concurrency=body.concurrency,
+    )
+    if not res.get("ok"):
+        return JSONResponse({"ok": False, "error": res.get("error")}, status_code=400)
+    b = res["batch"]
+    return {
+        "ok": True, "batch_id": b["id"], "cves": b["cves"], "targets": len(b["targets"]),
+        "invalid_cves": b.get("invalid_cves") or [],
+        "invalid_targets": (b.get("invalid_targets") or [])[:20],
+        "whitelist_added": (b.get("whitelist") or {}).get("added") or [],
+        "whitelist_blocked": (b.get("whitelist") or {}).get("blocked") or [],
+    }
+
+@app.get("/api/batch")
+async def batch_list(limit: int = 30):
+    return {"ok": True, "batches": batch.list_batches(limit)}
+
+@app.get("/api/batch/state")
+async def batch_state():
+    return {"ok": True, "state": await asyncio.to_thread(batch.index_state)}
+
+@app.get("/api/batch/{bid}")
+async def batch_get(bid: str):
+    b = batch.get(bid)
+    if not b:
+        return JSONResponse({"ok": False, "error": "批次不存在"}, status_code=404)
+    b["stats"] = batch._stats(b)
+    return {"ok": True, "batch": b, "summary": batch.summary_text(b)}
+
+@app.post("/api/batch/{bid}/stop")
+async def batch_stop(bid: str):
+    return batch.stop(bid)
 
 @app.get("/api/tasks")
 async def list_tasks(limit: int = 50):

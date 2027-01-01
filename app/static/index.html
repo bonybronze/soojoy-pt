@@ -201,7 +201,7 @@
               <ul class="safe-list">
                 <li>所有目标必须命中<b class="green">授权白名单</b>；<b class="green">加入白名单即视为授权全部操作，不再勾选或二次确认</b>，默认仅本机回环，可在设置页管理。</li>
                 <li>黑盒渗透在白名单内可执行端口/指纹/漏洞验证、弱口令爆破、漏洞利用与<b class="cy">反弹 Shell 复现</b>；不做 DoS、删改/加密目标业务数据或长期驻留后门。</li>
-                <li>客户交付报告固定包含：可复现请求包/PoC、<b class="cy">明文账号密码/哈希/token</b>、反弹 shell payload 与监听方式、攻击链、关键命令与修复建议（技能库 93 项打法）；通用终端全程 JSONL 审计，毁灭本机的危险命令硬拦截。</li>
+                <li>客户交付报告固定包含：可复现请求包/PoC、<b class="cy">明文账号密码/哈希/token</b>、反弹 shell payload 与监听方式、攻击链、关键命令与修复建议（技能库 99 项打法）；通用终端全程 JSONL 审计，毁灭本机的危险命令硬拦截。</li>
                 <li>AI 密钥仅存于数据卷 <code>/data/config.json</code>（权限 600），不进镜像与日志。</li>
                 <li>Web 仅绑定 <code>127.0.0.1</code>，Kali SSH 不发布到宿主机；反弹 shell 外部回连需自行保证回调地址可达（端口映射/VPS 中继）。</li>
               </ul>
@@ -726,6 +726,7 @@
                     <option value="webshell">Webshell（PHP 等）</option>
                     <option value="winrm">WinRM / Windows（仅登记）</option>
                     <option value="revshell">反弹 Shell 会话（仅登记）</option>
+                    <option value="vuln">漏洞资产（批量复验命中，仅登记）</option>
                   </select>
                 </label>
                 <label>通道性质
@@ -1791,6 +1792,6 @@ localhost
 
   <script src="/static/site-logo.js?v=20261230d348"></script>
   <script src="/static/clock-font.js?v=20261230d348"></script>
-  <script src="/static/app.js?v=20270101d371b"></script>
+  <script src="/static/app.js?v=20270102d372a"></script>
 </body>
 </html>

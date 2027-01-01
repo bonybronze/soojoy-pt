@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, guard, skill_kb
+from . import batch, config, guard, skill_kb
 from .kali import ALL_BINS, ALL_PKGS, kali
 from .runtime_settings import DATA_DIR
 
@@ -466,6 +466,111 @@ async def _wifi_put(q: asyncio.Queue, stream: str, chunk: str):
     if chunk:
         await q.put({"type": "out", "stream": stream, "data": chunk})
 
+_BATCH_USAGE = """用法：
+  cve <CVE编号...> <目标...>      例：cve CVE-2021-44228 10.0.0.5 10.0.0.9
+  cve <CVE编号...> --file /data/list.txt
+  可选：--customer 客户名 --auth 授权书编号 --workers 2
+说明：目标可写 IP、域名、CIDR（/24 及更小）；自动加白、存活探测、按编号取 payload（本地库 → nuclei 模板 → 现写），
+     命中可直接复用的通道自动写入维护列表。粘贴大批目标请用「漏洞复验」页或无障碍里直接说。"""
+
+async def _batch_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Event) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    if not tokens:
+        return False
+    head = tokens[0].lower()
+    if head not in ("cve", "batch", "verify"):
+        return False
+    args = tokens[1:]
+    if not args or args[0].lower() in ("help", "-h", "--help", "?", "用法"):
+        await q.put({"type": "out", "stream": "stdout", "data": _BATCH_USAGE + "\n"})
+        return True
+
+    cves: list[str] = []
+    targets: list[str] = []
+    customer = ""
+    auth_no = ""
+    workers = 2
+    file_path = ""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        low = a.lower()
+        if low in ("--customer", "--auth", "--workers", "--file") and i + 1 < len(args):
+            val = args[i + 1]
+            if low == "--customer":
+                customer = val
+            elif low == "--auth":
+                auth_no = val
+            elif low == "--workers":
+                try:
+                    workers = max(1, min(int(val), 6))
+                except ValueError:
+                    workers = 2
+            else:
+                file_path = val
+            i += 2
+            continue
+        if batch.parse_cves(a)[0]:
+            cves.extend(batch.parse_cves(a)[0])
+        elif not re.match(r"^CVE-\d{4}-\d{4,}$", a, re.I):
+            targets.append(a)
+        i += 1
+
+    if file_path:
+        try:
+            text = await asyncio.to_thread(lambda: Path(file_path).read_text(encoding="utf-8", errors="replace"))
+        except OSError as e:
+            await q.put({"type": "out", "stream": "stderr", "data": f"读取目标文件失败：{e}\n"})
+            return True
+        targets_text = text
+    else:
+        targets_text = "\n".join(targets)
+
+    if not cves:
+        await q.put({"type": "out", "stream": "stdout", "data": "没有解析到 CVE 编号。\n" + _BATCH_USAGE + "\n"})
+        return True
+    if not batch.parse_targets(targets_text)["targets"]:
+        await q.put({"type": "out", "stream": "stdout", "data": "没有解析到合法目标。\n" + _BATCH_USAGE + "\n"})
+        return True
+
+    res = await batch.start(
+        ",".join(dict.fromkeys(cves)), targets_text,
+        customer=customer, auth_no=auth_no, concurrency=workers, autorun=False,
+    )
+    if not res.get("ok"):
+        await q.put({"type": "out", "stream": "stderr", "data": f"批次启动失败：{res.get('error')}\n"})
+        return True
+
+    b = res["batch"]
+    bid = b["id"]
+    allow = b.get("whitelist") or {}
+    await q.put({"type": "out", "stream": "stdout", "data": (
+        f"批次 {bid} 启动：{len(b['targets'])} 个目标 × {len(b['cves'])} 个漏洞"
+        f"（并发 {b['concurrency']}），自动加白 {len(allow.get('added') or [])} 条\n"
+    )})
+    runner = asyncio.create_task(batch.run(bid))
+    seen_log = 0
+    while not runner.done():
+        if stop_event.is_set():
+            batch.stop(bid)
+        cur = batch.get(bid) or {}
+        log = cur.get("log") or []
+        if len(log) > seen_log:
+            chunk = "".join(f"[{it.get('t')}] {it.get('text')}\n" for it in log[seen_log:])
+            seen_log = len(log)
+            await q.put({"type": "out", "stream": "stdout", "data": chunk})
+        await asyncio.sleep(0.8)
+    final = batch.get(bid) or {}
+    log = final.get("log") or []
+    if len(log) > seen_log:
+        chunk = "".join(f"[{it.get('t')}] {it.get('text')}\n" for it in log[seen_log:])
+        await q.put({"type": "out", "stream": "stdout", "data": chunk})
+    await q.put({"type": "out", "stream": "stdout", "data": "\n" + batch.summary_text(final) + "\n"})
+    return True
+
 async def _skill_kb_builtin(command: str) -> str | None:
 
     try:
@@ -641,6 +746,13 @@ async def exec_command(body: ExecIn):
                     await q.put({"type": "end", "rc": 0, "cwd": cwd1,
                                  "duration": dur1, "killed": False, "timed_out": False})
                     _audit(sid, command, cwd1, 0, dur1, False, False)
+                    return
+                if await _batch_builtin(command, q, stop_event):
+                    cwd2 = sess.get("cwd") or ""
+                    dur2 = round(time.time() - start, 2)
+                    await q.put({"type": "end", "rc": 0, "cwd": cwd2,
+                                 "duration": dur2, "killed": False, "timed_out": False})
+                    _audit(sid, command, cwd2, 0, dur2, False, False)
                     return
                 kb_output = await _skill_kb_builtin(command)
                 if kb_output is not None:

@@ -3904,12 +3904,13 @@ const MENU_AI = [
   { n: 1, name: "默认高价值打法（标准档）", desc: "最多 200 轮；SQLi/XSS/SSRF/IDOR/RCE/弱口令/JWT 等 10 项技能", cmd: "标准档", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "standard", skills: AI_DEFAULT_SKILLS } },
   { n: 2, name: "轻量侦察（quick 档）", desc: "最多 80 轮，优先侦察、指纹与漏洞验证", cmd: "轻量档", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "quick", skills: AI_DEFAULT_SKILLS } },
   { n: 3, name: "深度挖掘（deep 档）", desc: "最多 500 轮，利用 / Shell / 凭据 / PoC / 报告更完整", cmd: "深度档", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "deep", skills: AI_DEFAULT_SKILLS } },
-  { n: 4, name: "全部技能（93 项）", desc: "加载技能库全部打法，耗时与 token 消耗更多", cmd: "93 项", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "standard", allSkills: true } },
+  { n: 4, name: "全部技能（99 项）", desc: "加载技能库全部打法，耗时与 token 消耗更多", cmd: "99 项", kind: "agent", tag: "URL", prompt: "授权目标 URL / 域名 / IP", def: "http://127.0.0.1:8090", agent: { tier: "standard", allSkills: true } },
   { n: 5, name: "弱口令爆破专项", desc: "12 个场景：Web 表单 / API / GraphQL / SSH / 数据库 / 喷洒 / 凭据填充…", cmd: "brute", kind: "brute" },
   { n: 6, name: "自定义技能挖洞向导", desc: "预设 / 全技能 / 自定义技能 ID，或进完整 9 步问答向导（目标 / 档位 / 回调等）", cmd: "scan", kind: "cmd", run: "scan" },
   { n: 7, name: "存活 / 连通探测", desc: "ping 4 包 + curl 响应头，先确认主机在线与 HTTP 可达", cmd: "ping / curl", kind: "url", tag: "HOST", prompt: "目标主机 / URL", def: "127.0.0.1", build: (v) => "ping -c 4 " + hostOnly(v) + "; curl -sS -I --max-time 6 " + ensureScheme(v) },
   { n: 8, name: "端口 / 服务扫描", desc: "nmap -sV -Pn，识别端口与服务版本", cmd: "nmap -sV -Pn <目标>", kind: "url", tag: "HOST", prompt: "扫描目标（IP / 域名）", def: "127.0.0.1", build: (v) => "nmap -sV -Pn " + hostOnly(v) },
   { n: 9, name: "Web 指纹识别", desc: "whatweb 识别 CMS / 框架 / 中间件", cmd: "whatweb <URL>", kind: "url", tag: "URL", prompt: "目标 URL", def: "http://127.0.0.1:8090", build: (v) => "whatweb --color=never " + ensureScheme(v) },
+  { n: 10, name: "批量漏洞复验（编号 + 目标清单）", desc: "输 CVE 编号 + 粘贴目标 txt：自动加白 → 存活探测 → 取 payload（库→nuclei→MSF→现写）→ 批量验证 → 命中直接入维护列表", cmd: "verify", kind: "cmd", run: "verify" },
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
@@ -3932,6 +3933,9 @@ const TERM_HELP = [
   "内置命令：menu 编号菜单（也可直接输序号）· help 帮助 · clear 清屏 · history 历史 · clock 锁屏",
   "    ai / 序号 1   AI 菜单：标准 / 轻量 / 深度 / 全技能 / 爆破 / 自定义向导 / 存活探测 / nmap / whatweb",
   "    scan          完整 9 步自定义向导 · ai <URL> 带目标直接按默认打法开跑 · brute 弱口令 12 专项",
+  "    verify        批量漏洞复验：输 CVE 编号 + 粘贴目标清单 txt（.end 结束），自动加白、存活探测、",
+  "                  按编号取 payload（库→nuclei 模板→MSF 模块 check→现写）、批量验证，命中可用价值直接写入维护列表，不再二次确认",
+  "                  verify stop <批次号> 中止 · verify list 最近批次 · 免确认，无障碍模式同一流程",
   "    kb <关键词>   检索本地技能库（789 个/攻防 251，只读不执行）：kb all 全库 · kb cat 分类 · kb show 名称",
   "    wifi / WiFi   无线审计（大小写均可）：wifi 自检网卡与工具 · wifi prepare 补固件和工具 ·",
   "                  wifi scan 扫附近 AP · wifi <无线名称> 只给名称，AI 接管抓握手+踢线+GPU 掩码",
@@ -5361,6 +5365,7 @@ const TCM = {
       "内网": "intranet", "横向": "intranet", "内网横向": "intranet", "横向渗透": "intranet",
       "嗅探": "sniff", "抓包": "sniff", "流量嗅探": "sniff", "监听流量": "sniff",
       "arp": "arp-mitm", "arp劫持": "arp-mitm", "中间人": "arp-mitm", "mitm": "arp-mitm", "arp欺骗": "arp-mitm",
+      "漏洞复验": "verify", "批量复验": "verify", "批量验证": "verify", "复验": "verify", "验证漏洞": "verify", "poc": "verify",
       "主机": "hosts", "运维": "hosts", "权限维持": "hosts", "菜刀": "hosts", "webshell": "hosts", "维护列表": "hosts", "主机运维": "hosts",
       "任务": "tasks", "工具": "tools", "报告": "reports",
       "二次渗透": "followup", "续测": "followup", "复测": "followup", "报告续打": "followup", "续打": "followup",
@@ -5413,6 +5418,8 @@ const TCM = {
       case "proxy": case "netproxy": case "vpn": this.cmdProxy(args); return true;
       case "findings": case "finding": case "ledger": case "台账": this.cmdFindings(args); return true;
       case "msf": case "metasploit": this.cmdMsf(args); return true;
+      case "verify": case "reverify": case "复验": case "漏洞复验": case "批量复验":
+        this.cmdVerify(args); return true;
       default: return false;
     }
   },
@@ -6385,7 +6392,7 @@ const TCM = {
           options: [
             { v: "default", label: "默认高价值打法（10 项）", desc: "SQLi/XSS/SSRF/IDOR/RCE/弱口令/JWT/信息泄露/路径穿越/文件上传" },
             { v: "preset", label: "专项预设", desc: "弱口令爆破 12 场景 / 专项指令" },
-            { v: "all", label: "全部技能（93 项）", desc: "加载技能库全部打法，耗时与 token 更多" },
+            { v: "all", label: "全部技能（99 项）", desc: "加载技能库全部打法，耗时与 token 更多" },
             { v: "custom", label: "手动指定技能 ID", desc: "逗号分隔，如 sql_injection,xss" },
           ],
         },
@@ -6434,6 +6441,77 @@ const TCM = {
     });
   },
 
+  wizVerify(pre = "") {
+    const head = String(pre || "").trim();
+    this.wzStart({
+      tag: "VERIFY",
+      title: "[VERIFY] 批量漏洞复验 · 输 CVE 编号 + 粘贴目标清单，自动加白并开跑",
+      steps: [
+        { key: "cves", q: "漏洞编号（多个用逗号或空格分隔，例：CVE-2021-44228 CVE-2017-0144）", type: "text", def: head, validate: (v) => /cve-\d{4}-\d{3,}/i.test(String(v || "")) ? "" : "请填写形如 CVE-2021-44228 的编号" },
+        { key: "targets", q: "粘贴目标清单 txt 全文（每行一个 URL / IP / 域名，支持 CIDR），粘贴完单独一行输入 .end 结束", type: "multiline", hint: "收到后自动加白，仅测这些编号，命中可用价值直接写入维护列表" },
+        { key: "customer", q: "客户名称 / 授权编号（可空，直接回车跳过）", type: "text", def: "", required: false },
+      ],
+      onDone: (a) => this.startVerify(a),
+    });
+  },
+  async startVerify(a) {
+    const cves = String(a.cves || "").trim();
+    const targets = String(a.targets || "").trim();
+    const customer = String(a.customer || "").trim();
+    if (!cves || !targets) { this.err("编号或目标清单为空，已取消。"); return; }
+    tcSys("▶ 提交批量复验：编号 " + cves + " · 目标 " + targets.split(/\r?\n/).filter((x) => x.trim()).length + " 行，自动加白并开跑");
+    let r;
+    try {
+      r = await api("/api/batch", { method: "POST", body: JSON.stringify({ cves: cves, targets: targets, customer: customer, auth_no: customer, concurrency: 0 }) });
+    } catch (e) { this.err("提交失败：" + (e.message || e)); return; }
+    const bid = r && r.batch_id;
+    if (!bid) { this.err("提交失败：未拿到批次号"); return; }
+    tcSys("批次 " + bid + " 已启动，进度实时打印 · 输 verify stop 中止 · 输 verify list 看最近批次");
+    this.watchVerify(bid);
+  },
+  watchVerify(bid) {
+    if (this._vTimer) clearInterval(this._vTimer);
+    let seen = 0;
+    const tick = async () => {
+      let r;
+      try { r = await api("/api/batch/" + encodeURIComponent(bid)); }
+      catch (e) { if (e.status === 404) { clearInterval(this._vTimer); this._vTimer = null; this.err("批次不存在：" + bid); } return; }
+      const b = (r && r.batch) || {};
+      const log = b.log || [];
+      for (let i = seen; i < log.length; i++) {
+        const row = log[i] || {};
+        const line = "[" + (row.t || "") + "] " + (row.text || "");
+        if (row.level === "warn" || row.level === "error") this.err(line); else tcSys(line);
+      }
+      seen = log.length;
+      const st = String(b.status || "");
+      if (st && st !== "running" && st !== "created" && st !== "repairing") {
+        clearInterval(this._vTimer); this._vTimer = null;
+        if (r.summary) tcSys("■ 批次 " + (b.id || bid) + " 结束（" + st + "）\n" + r.summary);
+        else tcSys("■ 批次 " + (b.id || bid) + " 结束（" + st + "）");
+      }
+    };
+    this._vTimer = setInterval(tick, 2500);
+    tick();
+  },
+  async cmdVerify(args) {
+    const sub = (args[0] || "").toLowerCase();
+    if (sub === "list") {
+      try {
+        const r = await api("/api/batch?limit=12");
+        const rows = (r && r.batches) || [];
+        if (!rows.length) { tcSys("暂无批量复验批次。"); return; }
+        tcSys(rows.map((x) => "· " + x.id + " · " + x.status + " · " + (x.cves || []).join(",") + " · 目标 " + x.targets + " 台").join("\n"));
+      } catch (e) { this.err("读取失败：" + (e.message || e)); }
+      return;
+    }
+    if (sub === "stop" || sub === "状态") {
+      if (!args[1]) { this.err("用法：verify stop <批次号>"); return; }
+      try { const r = await api("/api/batch/" + encodeURIComponent(args[1]) + "/stop", { method: "POST", body: "{}" }); tcSys("已请求中止：" + (r && r.ok ? "是" : "否")); } catch (e) { this.err("中止失败：" + (e.message || e)); }
+      return;
+    }
+    this.wizVerify(args.join(" "));
+  },
   cmdSettings(args) {
     const sub = args[0] ? args[0].toLowerCase() : "";
     const map = {
@@ -7972,7 +8050,7 @@ const HostUI = {
       { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
     ));
   },
-  kindCn(k) { return { ssh: "SSH", webshell: "Webshell", winrm: "WinRM", revshell: "反弹Shell" }[k] || k; },
+  kindCn(k) { return { ssh: "SSH", webshell: "Webshell", winrm: "WinRM", revshell: "反弹Shell", vuln: "漏洞资产" }[k] || k; },
   statusCn(s) { return { pending: "待确认", active: "已入库", archived: "已归档", cleaned: "已清理" }[s] || s; },
   fmtSize(n) {
     n = Number(n) || 0;
@@ -8097,6 +8175,7 @@ const HostUI = {
     if (k === "webshell") return "通过 Webshell 执行命令（PHP 命令型 / Eval 型），输出可能带页面噪音；可先执行 whoami、pwd。";
     if (k === "winrm") return "WinRM 内置执行暂未开放，请在「终端」用 evil-winrm / netexec 连接该主机；此处仅登记凭据与台账。";
     if (k === "revshell") return "反弹 Shell 会话请在「终端」的监听会话中交互；此处仅保存回连信息。";
+    if (k === "vuln") return "该资产来自批量漏洞复验命中，仅记录靶点、漏洞编号与证据；进一步利用请在「终端」按该编号取 payload 或打法执行。";
     return "输入命令回车执行（如 whoami、ls -la /var/www、systemctl status nginx）；命令在客户主机上执行并写入审计。";
   },
 
@@ -8267,7 +8346,7 @@ const HostUI = {
       ["用户名", c.username || "—"],
       ["登录密码", c.has_password ? "已设置（加密存储，不回显）" : "未设置"],
       ["SSH 私钥", c.has_key ? "已设置（加密存储，不回显）" : "未设置"],
-      ["Webshell URL", c.ws_url || "—"],
+      ["命中 URL", c.ws_url || "—"],
       ["参数 / 类型", c.ws_url ? `${c.ws_param || "cmd"} / ${c.ws_type || "php-cmd"}` : "—"],
       ["Webshell 口令", c.has_ws_pass ? "已设置（加密存储，不回显）" : "未设置"],
       ["反弹会话标识", c.shell_id || "—"],
@@ -9923,7 +10002,7 @@ const NoviceUI = {
         const box = this.hostsBox;
         if (!box || box.querySelector('[data-hid="' + h.id + '"]')) return;
         box.hidden = false;
-        const kindCn = { ssh: "SSH", webshell: "Webshell", revshell: "反弹Shell", winrm: "WinRM" }[h.kind] || h.kind || "通道";
+        const kindCn = { ssh: "SSH", webshell: "Webshell", revshell: "反弹Shell", winrm: "WinRM", vuln: "漏洞资产" }[h.kind] || h.kind || "通道";
         const row = document.createElement("div");
         row.className = "nv-host-row";
         row.dataset.hid = h.id;

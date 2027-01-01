@@ -220,15 +220,18 @@ _TPL_FALLBACK_CMD = (
     "rm -rf /tmp/nt /tmp/nt.zip; "
     "curl -fL --retry 2 --max-time 800 -o /tmp/nt.zip '{url}'; "
     "mkdir -p /tmp/nt && unzip -q /tmp/nt.zip -d /tmp/nt; "
-    "mkdir -p /root/.local; rm -rf /root/.local/nuclei-templates; "
-    "mv /tmp/nt/nuclei-templates-main /root/.local/nuclei-templates; "
-    "find /root/.local/nuclei-templates -name '*.yaml' | wc -l"
+    "mkdir -p /data; rm -rf /data/nuclei-templates; "
+    "mv /tmp/nt/nuclei-templates-main /data/nuclei-templates; "
+    "mkdir -p /root/.local; ln -sfn /data/nuclei-templates /root/.local/nuclei-templates; "
+    "find /data/nuclei-templates -name '*.yaml' | wc -l"
 )
+
+TPL_ROOT = "/data/nuclei-templates"
 
 async def _template_count() -> int:
     try:
         cnt = await kali.run_simple(
-            "find /root/.local/nuclei-templates /root/nuclei-templates "
+            f"find {TPL_ROOT} /root/.local/nuclei-templates /root/nuclei-templates "
             "-name '*.yaml' 2>/dev/null | wc -l",
             timeout=90,
         )
@@ -246,7 +249,7 @@ async def _kali_status_bundle() -> dict[str, Any]:
         detail["nuclei_version"] = f"(获取失败：{type(e).__name__})"
     try:
         cnt = await kali.run_simple(
-            "find /root/.local/nuclei-templates /root/nuclei-templates "
+            f"find {TPL_ROOT} /root/.local/nuclei-templates /root/nuclei-templates "
             "-name '*.yaml' 2>/dev/null | wc -l",
             timeout=90,
         )
@@ -255,7 +258,7 @@ async def _kali_status_bundle() -> dict[str, Any]:
         detail["templates"] = 0
     try:
         dt = await kali.run_simple(
-            "find /root/.local/nuclei-templates -type f -printf '%TY-%Tm-%Td %TH:%TM\\n' "
+            f"find {TPL_ROOT} -type f -printf '%TY-%Tm-%Td %TH:%TM\\n' "
             "2>/dev/null | sort | tail -1",
             timeout=90,
         )

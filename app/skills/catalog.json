@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "SOOJOY.AI 渗透技能库（自研维护）+ 专项指令（仅授权目标使用）",
-  "count": 98,
+  "count": 99,
   "groups": [
     {
       "group": "侦察扫描",
@@ -675,6 +675,18 @@
           "skills": [
             "metasploit",
             "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "batch-cve",
+          "kind": "preset",
+          "cn": "批量漏洞复验（编号 + 目标清单）",
+          "desc": "客户给编号与主机清单：自动加白、存活探测、按编号取 payload（无则现写）、批量验证，命中直接入维护列表",
+          "file": "presets/batch-cve.txt",
+          "skills": [
+            "nuclei",
+            "metasploit"
           ],
           "auto": false
         }
@@ -1809,6 +1821,19 @@
       "skills": [
         "metasploit",
         "weak_password_detection"
+      ],
+      "auto": false
+    },
+    {
+      "id": "batch-cve",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "批量漏洞复验（编号 + 目标清单）",
+      "desc": "客户给编号与主机清单：自动加白、存活探测、按编号取 payload（无则现写）、批量验证，命中直接入维护列表",
+      "file": "presets/batch-cve.txt",
+      "skills": [
+        "nuclei",
+        "metasploit"
       ],
       "auto": false
     }

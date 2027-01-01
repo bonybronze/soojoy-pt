@@ -27,6 +27,8 @@ def _opt(name: str):
 kb_update = _opt("kb_update")
 skill_drafts = _opt("skill_drafts")
 model_chain = _opt("model_chain")
+payloads = _opt("payloads")
+cve_db = _opt("cve_db")
 
 KB_TASKS = tuple(getattr(kb_update, "ALL_TASKS", ()) or ())
 
@@ -241,6 +243,43 @@ def _model_item() -> dict[str, Any]:
     return _item("model", "AI 模型通道", cnt, status="ok" if has else "missing",
                  note="" if has else "未配置 API Key，无法启动 AI 测试", at=time.time())
 
+def _verify_item() -> dict[str, Any]:
+    pc = {"total": 0, "builtin": 0, "draft": 0}
+    if payloads is not None:
+        try:
+            pc = payloads.count()
+        except Exception:
+            pc = {"total": 0, "builtin": 0, "draft": 0}
+    ready, idx_count = False, 0
+    if cve_db is not None:
+        try:
+            ready = bool(cve_db.index_ready())
+            idx_count = (cve_db.meta() or {}).get("count") or 0
+        except Exception:
+            ready, idx_count = False, 0
+    total = int(pc.get("total") or 0)
+    msf_txt = "MSF 级 未启用"
+    try:
+        from . import msf as _msf
+        msf_txt = "MSF 级 已启用（按编号自动接 check / 扫描）" if _msf.available() else "MSF 级 已关闭"
+    except Exception:
+        msf_txt = "MSF 级 不可用"
+    if cve_db is None:
+        cnt = (f"payload {_num(total)} 条（内置 {_num(pc.get('builtin'))} / 现写 {_num(pc.get('draft'))}）"
+               f" · {msf_txt} · 编号索引 无（本版无 CVE 库，按技能库与 nuclei 模板）")
+        return _item("verify", "批量漏洞复验（payload 库 + 编号索引）", cnt,
+                     at=time.time(), status="ok" if total > 0 else "stale",
+                     note="" if total > 0 else "payload 库为空，批量复验会退化为现写",
+                     repair=False)
+    cnt = (
+        f"payload {_num(total)} 条（内置 {_num(pc.get('builtin'))} / 现写 {_num(pc.get('draft'))}）"
+        f" · {msf_txt} · 编号索引 {'有' if ready else '无'} · CVE {_num(idx_count)} 条"
+    )
+    note = "" if total > 0 and ready else "编号索引未建，首次查编号会自动构建（数十秒）"
+    return _item("verify", "批量漏洞复验（payload 库 + CVE 编号索引）", cnt,
+                 at=time.time(), status="ok" if (total > 0 and ready) else "stale",
+                 note=note, repair=not (total > 0 and ready))
+
 def _collect(target: str = "", selected: list[str] | None = None,
              preset: str = "", ui_mode: str = "") -> dict[str, Any]:
     selected = [str(s).strip() for s in (selected or []) if str(s).strip()]
@@ -269,6 +308,7 @@ def _collect(target: str = "", selected: list[str] | None = None,
             err = f"{type(e).__name__}: {e}"
     items.append(_skills_item(skills_row))
     items.append(_playbook_item(selected, preset))
+    items.append(_verify_item())
     sl = _selflearn_item()
     if sl:
         items.append(sl)
@@ -325,6 +365,8 @@ def _summary(snap: dict) -> str:
         parts.append("案例 " + m["hexbrain"]["count_text"].split(" 报告")[0] + " 报告")
     if "payload" in m:
         parts.append("模板 " + m["payload"]["count_text"].split(" 条")[0].replace("nuclei 模板 ", ""))
+    if "verify" in m:
+        parts.append("复验 payload " + m["verify"]["count_text"].split(" 条")[0].replace("payload ", "") + " 条")
     if "selflearn" in m:
         raw = m["selflearn"]["count_text"].split("待审草稿 ")[-1].split(" 份")[0]
         parts.append("自学草稿 " + str(int(raw or 0)) + " 份")
@@ -390,6 +432,13 @@ async def build(target: str = "", selected: list[str] | None = None,
         return dict(_CACHE.get("snap") or {})
     snap = await asyncio.to_thread(_collect, target, selected or [], preset, ui_mode)
     names = [i["id"] for i in snap["items"] if i.get("need_repair")]
+    if "verify" in names:
+        names.remove("verify")
+        if cve_db is not None and not cve_db.index_ready():
+            try:
+                asyncio.create_task(asyncio.to_thread(cve_db.build_index))
+            except Exception:
+                pass
     names.sort(key=lambda n: _REPAIR_ORDER.index(n) if n in _REPAIR_ORDER else 99)
     running = set(snap.get("running") or [])
     now = time.time()
