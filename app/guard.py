@@ -8,7 +8,7 @@ from . import config
 from .runtime_settings import runtime
 
 _DANGER_PATTERNS = [
-    (re.compile(r"\brm\s+-[a-z]*r[a-z]*f?\s+(/|~|\*|/\*)", re.I), "禁止递归强制删除根目录/家目录"),
+    (re.compile(r"\brm\s+-[a-z]*(?:r[a-z]*f?|f[a-z]*r)\s+(?:/|~|\*|/\*)(?=[\s;&|)`'\"\n]|$)", re.I), "禁止递归强制删除根目录/家目录"),
     (re.compile(r"\bmkfs(\.\w+)?\b", re.I), "禁止格式化文件系统"),
     (re.compile(r"\bdd\s+if=.*of=/dev/", re.I), "禁止直接写入块设备"),
     (re.compile(r":\(\)\s*\{.*\|.*&\s*\}\s*;\s*:", re.S), "禁止 fork 炸弹"),
@@ -22,12 +22,28 @@ _DANGER_PATTERNS = [
 
 _PORT_RE = re.compile(r"^[0-9,\-]{1,120}$")
 
+_CTRL_STRICT_RE = re.compile(r"\b(eval|bash\s+-c|sh\s+-c|zsh\s+-c|source\s+/dev)\b", re.I)
+
+def _data_context(command: str, m: re.Match) -> bool:
+
+    s = m.start()
+    prev = command[s - 1] if s else ""
+    if prev and prev in "/.-_=:@%":
+        return True
+    if command.count("'", 0, s) % 2 == 1:
+        return True
+    return command.count('"', 0, s) % 2 == 1
+
 def check_command(command: str) -> tuple[bool, str]:
 
     if not config.settings.block_dangerous:
         return True, ""
+    cmd = command or ""
+    strict = bool(_CTRL_STRICT_RE.search(cmd))
     for pattern, reason in _DANGER_PATTERNS:
-        if pattern.search(command or ""):
+        for m in pattern.finditer(cmd):
+            if not strict and _data_context(cmd, m):
+                continue
             return False, reason
     return True, ""
 

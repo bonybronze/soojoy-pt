@@ -30,6 +30,7 @@ model_chain = _opt("model_chain")
 payloads = _opt("payloads")
 cve_db = _opt("cve_db")
 payload_index = _opt("payload_index")
+honeypot = _opt("honeypot")
 
 KB_TASKS = tuple(getattr(kb_update, "ALL_TASKS", ()) or ())
 
@@ -139,11 +140,22 @@ def _honeypot_item(row: dict) -> dict[str, Any]:
     fam = int(live.get("families") or 0)
     pas = int(live.get("passive") or 0)
     at = float(live.get("mtime") or row.get("at") or 0)
+    if honeypot is not None:
+        try:
+            honeypot.ensure()
+            st_live = honeypot.fingerprint_stats()
+        except Exception:
+            st_live = {}
+        if int(st_live.get("count") or 0) > cnt:
+            cnt = int(st_live.get("count") or 0)
+            fam = int(st_live.get("families") or 0)
+            pas = int(st_live.get("passive") or 0)
+            at = _mtime(honeypot._fp_path())
     st = _rate(cnt, at)
+    note = "" if st == "ok" else ("正在从 97 拉取指纹库" if cnt == 0 else "缺失时只能凭行为证据判定，不能声称指纹命中")
     return _item("honeypot", "蜜罐指纹库", f"{_num(cnt)} 签名 / {fam} 家族 / {_num(pas)} 被动",
                  version=str(live.get("version") or ""), at=at, status=st,
-                 note="" if st == "ok" else "缺失时只能凭行为证据判定，不能声称指纹命中",
-                 repair=st != "ok", error=str(row.get("error") or ""))
+                 note=note, repair=st != "ok", error=str(row.get("error") or ""))
 
 def _hexbrain_item(row: dict) -> dict[str, Any]:
     live = row.get("live") or {}

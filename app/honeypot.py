@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +48,98 @@ def reload() -> dict[str, Any]:
     _FP_CACHE["data"] = {}
     data = _fingerprints()
     return {"ok": True, "count": int(data.get("count") or 0), "families": int(data.get("families") or 0)}
+
+def _murls(tail: str) -> list[str]:
+    try:
+        from . import mirrors
+        urls = mirrors.manifest_urls("honeypot", tail)
+    except Exception:
+        urls = []
+    if urls:
+        return urls
+    base = (os.getenv("PT_HONEYPOT_URL") or "").strip()
+    if base:
+        return [base.rstrip("/") + "/" + tail.lstrip("/")]
+    return ["https://www.soojoy.net/pentest/honeypot/" + tail.lstrip("/")]
+
+def _fetch(url: str, timeout: int = 25) -> bytes:
+    req = urllib.request.Request(
+        url + ("&" if "?" in url else "?") + str(int(time.time())),
+        headers={"Cache-Control": "no-cache", "User-Agent": "soojoy-pt/honeypot"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+def sync(log: list[str] | None = None) -> dict:
+    errors: list[str] = []
+    man = None
+    for url in _murls("manifest.json"):
+        try:
+            obj = json.loads(_fetch(url, 10).decode("utf-8"))
+        except Exception as e:
+            errors.append(f"{url}: {type(e).__name__}")
+            continue
+        if isinstance(obj, dict) and obj.get("file"):
+            man = obj
+            break
+    if not man:
+        return {"ok": False, "updated": False, "error": "蜜罐库清单不可达", "detail": errors[:3]}
+    cur = fingerprint_stats()
+    if cur.get("count") and int(man.get("count") or 0) and str(man.get("version") or "") == str(cur.get("version") or "") and int(man.get("count") or 0) <= int(cur.get("count") or 0):
+        return {"ok": True, "updated": False, "version": str(man.get("version") or ""), "count": int(cur.get("count") or 0)}
+    tail = str(man.get("file") or "fingerprints.json")
+    want = str(man.get("sha256") or "").lower()
+    data = None
+    for url in _murls(tail):
+        try:
+            got = _fetch(url, 180)
+        except Exception as e:
+            errors.append(f"{url}: {type(e).__name__}")
+            continue
+        if want and hashlib.sha256(got).hexdigest() != want:
+            errors.append(f"{url}: sha 不符")
+            continue
+        data = got
+        if log is not None:
+            log.append(f"  蜜罐库：{url}（{len(got)} 字节，sha 校验通过）")
+        break
+    if not data:
+        return {"ok": False, "updated": False, "error": "蜜罐库下载失败", "detail": errors[:3]}
+    try:
+        obj = json.loads(data.decode("utf-8"))
+        if not isinstance(obj, dict) or not obj.get("signatures"):
+            raise ValueError("缺少 signatures")
+    except Exception as e:
+        return {"ok": False, "updated": False, "error": f"蜜罐库校验失败：{type(e).__name__}: {e}"}
+    path = _fp_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    reload()
+    return {"ok": True, "updated": True, "version": str(man.get("version") or ""), "count": int(obj.get("count") or 0)}
+
+_SYNC: dict[str, Any] = {"at": 0.0, "thread": None}
+_SYNC_LOCK = threading.Lock()
+
+def _bg_sync() -> None:
+    try:
+        sync(None)
+    except Exception:
+        pass
+
+def ensure() -> None:
+    now = time.time()
+    with _SYNC_LOCK:
+        cur = _SYNC.get("thread")
+        if cur is not None and cur.is_alive():
+            return
+        if fingerprint_stats().get("count") and (now - float(_SYNC.get("at") or 0.0)) < 300:
+            return
+        _SYNC["at"] = now
+        th = threading.Thread(target=_bg_sync, name="honeypot-sync", daemon=True)
+        _SYNC["thread"] = th
+        th.start()
 
 def _fingerprints() -> dict[str, Any]:
     path = _fp_path()

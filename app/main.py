@@ -74,6 +74,12 @@ async def _start_proxy_manager():
     except Exception as _e:
         print("[payloads] 在线库预热跳过：", _e, flush=True)
 
+    try:
+        from . import honeypot as _hp
+        asyncio.create_task(asyncio.to_thread(_hp.ensure))
+    except Exception as _e:
+        print("[honeypot] 指纹库预热跳过：", _e, flush=True)
+
 async def _recover_interrupted_reports(limit: int = 5):
 
     await asyncio.sleep(20)
