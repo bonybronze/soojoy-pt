@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "SOOJOY.AI 渗透技能库（自研维护）+ 专项指令（仅授权目标使用）",
-  "count": 97,
+  "count": 98,
   "groups": [
     {
       "group": "侦察扫描",
@@ -662,6 +662,18 @@
             "internal_network",
             "nmap",
             "httpx",
+            "weak_password_detection"
+          ],
+          "auto": false
+        },
+        {
+          "id": "msf",
+          "kind": "preset",
+          "cn": "Metasploit 利用链（msf_*）",
+          "desc": "指纹查库后按产品选模块，msf_info 与 check 先行、run 取会话、登记取证、只清自己的会话",
+          "file": "presets/msf.txt",
+          "skills": [
+            "metasploit",
             "weak_password_detection"
           ],
           "auto": false
@@ -1785,6 +1797,19 @@
       "cn": "Metasploit 利用链",
       "desc": "指纹到模块映射、check 先行、payload 与 handler 配对、会话取证与清场（本控制台 msf_* 工具链）",
       "file": "SOOJOY_AI/tooling/metasploit.md",
+      "auto": false
+    },
+    {
+      "id": "msf",
+      "kind": "preset",
+      "group": "专项指令",
+      "cn": "Metasploit 利用链（msf_*）",
+      "desc": "指纹查库后按产品选模块，msf_info 与 check 先行、run 取会话、登记取证、只清自己的会话",
+      "file": "presets/msf.txt",
+      "skills": [
+        "metasploit",
+        "weak_password_detection"
+      ],
       "auto": false
     }
   ]
