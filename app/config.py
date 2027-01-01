@@ -69,6 +69,7 @@ class Settings:
         self.loop_guard = os.getenv("LOOP_GUARD", "1")
         self.loop_repeat = int(os.getenv("LOOP_REPEAT", "3"))
         self.loop_fail_repeat = int(os.getenv("LOOP_FAIL_REPEAT", "3"))
+        self.loop_same_call = int(os.getenv("LOOP_SAME_CALL", "6"))
 
         self.noise_profile = os.getenv("NOISE_PROFILE", "balanced").strip().lower()
 
