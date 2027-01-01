@@ -156,6 +156,84 @@ def tokenize(text: str) -> list[str]:
 
     return tokens
 
+_CATEGORY_RULES: list[tuple[str, str, tuple[str, ...]]] = [
+    ("攻防演练与红队", "红队", ("red-team", "purple-team", "penetration-test", "penetration-testing", "pentest",
+                          "engagement", "social-engineering", "pretext", "phishing-simulation", "tabletop",
+                          "adversary-simulation", "attack-simulation", "ctf", "vishing", "red-team-engagement")),
+    ("检测与安全运营", "检测运营", ("detecting", "detect-", "hunting", "hunt-for", "threat-hunt", "siem", "splunk",
+                             "qradar", "sigma", "snort", "suricata", "zeek", "osquery", "sysmon", "soc-",
+                             "ueba", "canary", "decoy", "monitoring", "anomal", "telemetry", "ids-", "intrusion-detection",
+                             "security-events", "security-logs", "detection-rule", "detection-rules", "escalation")),
+    ("加固与合规", "加固合规", ("harden", "hardening", "cis-benchmark", "compliance", "zero-trust", "ztna", "mfa",
+                          "multi-factor", "hsm", "key-storage", "benchmark", "baseline", "conditional-access",
+                          "tailscale", "governance", "lifecycle-process", "zt-policy", "least-privilege")),
+    ("凭据与密码", "口令", ("password", "credential", "kerberos", "hashcat", "ntlm", "lsass", "sam.dump",
+                        "credential-dump", "ticket", "brute", "wordlist", "pass-the", "secrets", "vault")),
+    ("提权与横向", "提权横向", ("privilege-escalation", "privesc", "lateral", "pivot", "lateral-movement",
+                          "smb-relay", "psexec", "wmiexec", "adcs", "domain-controller", "active-directory",
+                          "kerberoast", "delegation", "dump-lsass", "impacket", "token-impersonation")),
+    ("权限维持与免杀", "维持免杀", ("persistence", "evasion", "bypass", "amsi", "edr", "av-edr", "rootkit",
+                              "backdoor", "c2", "beacon", "cobalt", "malleable", "obfuscat", "shellcode",
+                              "injection", "hooking", "unhook", "anti-", "defender")),
+    ("云与容器", "云容器", ("aws", "azure", "gcp", "kubernetes", "k8s", "docker", "container", "s3",
+                       "cloud", "iam", "terraform", "serverless", "eks", "helm", "registry")),
+    ("移动端安全", "移动端", ("android", "ios", "apk", "mobile", "objection", "frida", "xposed",
+                         "ipa", "jailbreak")),
+    ("无线与网络", "无线网络", ("wifi", "wireless", "wpa", "bluetooth", "network-scan", "nmap", "sniff",
+                          "arp", "dns", "dhcp", "vlan", "802.1", "packet", "pcap", "netflow", "bgp",
+                          "tcp", "smtp", "ssl", "tls", "proxy")),
+    ("漏洞利用", "利用", ("exploit", "exploitation", "rce", "sql-injection", "sqli", "xxe", "deserial",
+                     "buffer-overflow", "heap-spray", "uaf", "shellcode-run", "log4j", "shellshock",
+                     "cve-", "0day", "payload", "metasploit", "msf", "nuclei", "fuzzing", "fuzz",
+                     "smart-contract", "ethereum", "blockchain", "solidity")),
+    ("Web 与 API 安全", "Web/API", ("web", "api", "http", "jwt", "oauth", "csrf", "xss", "ssrf", "graphql",
+                                "saml", "session", "cookie", "websocket", "wordpress", "php", "nodejs",
+                                "flask", "django", "spring")),
+    ("恶意样本与逆向", "逆向", ("malware", "reverse-engineer", "reverse-engineering", "ghidra", "ida",
+                          "yara", "sandbox", "ghostwriter", "emotet", "ransomware-sample", "unpack",
+                          "disassembl", "decompil", "ghidra", "radare", "elf", "pe-file")),
+    ("数字取证与应急", "取证应急", ("forensic", "autopsy", "memory-dump", "volatility", "timeline",
+                             "incident-response", "ioc", "triage", "log-analysis", "chain-of-custody",
+                             "disk-image", "hindsight", "artifact", "evidence", "registry-hive",
+                             "event-log", "audit-log")),
+    ("威胁情报与归因", "情报", ("threat-intel", "attribution", "mitre", "attck", "osint", "ioc-enrich",
+                          "campaign", "apt", "maltego", "shodan", "censys", "vulnerability-intel",
+                          "dark-web", "leak", "brand-monitor")),
+    ("报告与运营", "报告", ("report", "writing", "documentation", "debrief", "metrics", "dashboard",
+                        "workflow", "compliance", "policy", "risk", "scorecard", "retro")),
+    ("侦察与信息收集", "侦察", ("recon", "reconnaissance", "enumerat", "discover", "scan", "fingerprint",
+                          "subdomain", "dns-recon", "whois", "banner", "asset", "inventory", "surface")),
+]
+
+_CATEGORY_OFFENSIVE = {
+    "漏洞利用", "提权与横向", "权限维持与免杀", "凭据与密码", "Web 与 API 安全", "无线与网络",
+}
+
+_PREFIX_FALLBACK: list[tuple[tuple[str, ...], str, str]] = [
+    (("analyzing", "investigating", "examining"), "数字取证与应急", "取证应急"),
+    (("hunting", "detecting"), "检测与安全运营", "检测运营"),
+    (("exploiting", "attacking", "weaponizing"), "漏洞利用", "利用"),
+    (("conducting", "executing", "performing", "testing", "running"), "攻防演练与红队", "红队"),
+    (("auditing", "assessing", "reviewing", "implementing", "configuring", "deploying", "hardening",
+      "securing", "building", "establishing", "designing", "integrating", "automating"), "加固与合规", "加固合规"),
+    (("collecting", "gathering", "mapping", "profiling", "discovering"), "侦察与信息收集", "侦察"),
+]
+
+def _classify(name: str, desc: str = "", tags: str = "") -> tuple[str, str, str]:
+    text = f"{name} {desc} {tags}".lower().replace("_", "-")
+    best = ("", "", 0)
+    for cat, sub, words in _CATEGORY_RULES:
+        hit = sum(1 for w in words if w in text)
+        if hit > best[2]:
+            best = (cat, sub, hit)
+    if best[0]:
+        return best[0], best[1], ("是" if best[0] in _CATEGORY_OFFENSIVE else "否")
+    low_name = name.lower().replace("_", "-")
+    for verbs, cat, sub in _PREFIX_FALLBACK:
+        if any(low_name.startswith(v) for v in verbs):
+            return cat, sub, ("是" if cat in _CATEGORY_OFFENSIVE else "否")
+    return "其他安全", "其他", "否"
+
 def _make_item(row: dict[str, str]) -> dict[str, Any]:
     name = (row.get("skill_name") or "").strip()
     item = {
@@ -202,11 +280,19 @@ def _scan_skill_dirs(root: Path, source: str, default_category: str) -> list[dic
             if not offensive:
 
                 offensive = "是" if source == "custom" else "否"
+            auto_sub = fm.get("subdomain", "")
+            if source != "custom" and category == default_category:
+                guess_cat, guess_sub, guess_off = _classify(d.name, desc, tags)
+                category = guess_cat
+                if not auto_sub:
+                    auto_sub = guess_sub
+                if not fm.get("offensive_relevant") and not fm.get("offensive"):
+                    offensive = guess_off
             it = _make_item({
                 "skill_name": d.name,
-                "pack": "custom" if source == "custom" else "",
+                "pack": "custom" if source == "custom" else (fm.get("pack") or "内置技能包"),
                 "category": category,
-                "subdomain": fm.get("subdomain", ""),
+                "subdomain": auto_sub,
                 "offensive_relevant": offensive,
                 "description": desc,
                 "tags": tags,
