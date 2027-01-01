@@ -120,9 +120,27 @@ function renderAllowExpandResult(el, r) {
 }
 function toast(msg, type = "ok", ttl = 3800) {
   const wrap = $("toast-wrap");
-  const t = el("div", "toast " + type, msg);
+  const t = el("div", "toast " + type);
+  t.appendChild(el("div", "toast-txt", msg));
   wrap.appendChild(t);
-  setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, ttl);
+  let timer = 0;
+  const kill = () => {
+    clearTimeout(timer);
+    if (!t.isConnected) return;
+    t.style.opacity = "0";
+    t.style.transition = "opacity .3s";
+    setTimeout(() => t.remove(), 320);
+  };
+  if (ttl >= 8000) {
+    t.classList.add("toast-sticky");
+    const x = el("button", "toast-x", "×");
+    x.type = "button";
+    x.title = "关闭";
+    x.setAttribute("aria-label", "关闭");
+    x.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); kill(); });
+    t.appendChild(x);
+  }
+  timer = setTimeout(kill, ttl);
 }
 
 const ProxyView = {

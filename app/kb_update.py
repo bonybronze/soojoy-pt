@@ -36,9 +36,12 @@ CVE_MANIFEST_URL = os.getenv(
 )
 HONEYPOT_ROOT = Path(os.getenv("HONEYPOT_DIR", str(DATA_DIR / "honeypot")))
 HONEYPOT_SOURCES = [
-
     "https://cdn.jsdelivr.net/gh/referefref/honeydet@master/signatures.yaml",
     "https://raw.githubusercontent.com/referefref/honeydet/master/signatures.yaml",
+]
+HONEYPOT_MIRRORS = [
+    "http://221.13.65.143:10240/pentest/honeypot/fingerprints.json",
+    "https://www.soojoy.net/pentest/honeypot/fingerprints.json",
 ]
 HEXBRAIN_DB = Path(config.settings.hexbrain_db)
 
@@ -681,47 +684,33 @@ def _parse_honeydet(text: str) -> dict[str, Any]:
         uniq.append(p)
     return {"signatures": clean, "passive": uniq, "families": sorted(families)}
 
-async def _run_honeypot(log: list[str]) -> dict[str, Any]:
-    text = ""
-    used = ""
-    last_err = ""
-    for url in HONEYPOT_SOURCES:
-        try:
-            log.append(f"· 拉取蜜罐指纹 {url}")
-            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=45.0), follow_redirects=True) as c:
-                r = await c.get(url)
-                r.raise_for_status()
-                text = r.text
-            used = url
-            break
-        except Exception as e:
-            last_err = f"{type(e).__name__}: {e}"
-            log.append(f"  失败：{last_err}")
-    if not text:
-        return {"ok": False, "detail": _honeypot_stats(),
-                "error": f"指纹库拉取失败（保留旧库）：{last_err}"}
-    try:
-        parsed = _parse_honeydet(text)
-    except Exception as e:
-        return {"ok": False, "detail": _honeypot_stats(),
-                "error": f"指纹库解析失败（保留旧库）：{type(e).__name__}: {e}"}
-    sigs = parsed["signatures"]
+def _honeypot_urls() -> list[str]:
+    out = _mirror_urls("honeypot", "fingerprints.json")
+    for u in HONEYPOT_MIRRORS:
+        if u not in out:
+            out.append(u)
+    return out
+
+def _install_honeypot(payload: dict[str, Any], used: str, raw_sha: str, log: list[str]) -> dict[str, Any]:
+    sigs = payload.get("signatures") if isinstance(payload, dict) else None
+    if not isinstance(sigs, list):
+        return {"ok": False, "detail": _honeypot_stats(), "error": "指纹库格式异常（缺 signatures），保留旧库"}
     if len(sigs) < 20:
         return {"ok": False, "detail": _honeypot_stats(),
                 "error": f"指纹数量异常（{len(sigs)} < 20），保留旧库"}
+    fams = payload.get("families")
+    if not isinstance(fams, int):
+        fl = payload.get("family_list")
+        fams = len(fl) if isinstance(fl, list) else 0
     HONEYPOT_ROOT.mkdir(parents=True, exist_ok=True)
     fp = HONEYPOT_ROOT / "fingerprints.json"
-    payload = {
-        "version": datetime.now().strftime("%Y%m%d"),
-        "count": len(sigs),
-        "families": len([f for f in parsed["families"] if not f.startswith("其他")]),
-        "family_list": [f for f in parsed["families"] if not f.startswith("其他")][:200],
-        "passive": parsed["passive"][:900],
-        "signatures": sigs[:2500],
-        "source": used,
-        "fetched_at": time.strftime("%Y-%m-%d %H:%M"),
-        "raw_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-    }
+    payload = dict(payload)
+    payload["version"] = str(payload.get("version") or datetime.now().strftime("%Y%m%d"))
+    payload["count"] = len(sigs)
+    payload["families"] = fams
+    payload["source"] = used
+    payload["fetched_at"] = time.strftime("%Y-%m-%d %H:%M")
+    payload["raw_sha256"] = raw_sha
     if fp.is_file():
         try:
             shutil.copy2(fp, fp.with_suffix(".json.bak"))
@@ -731,14 +720,61 @@ async def _run_honeypot(log: list[str]) -> dict[str, Any]:
     tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, fp)
     try:
-        from . import honeypot
-
         honeypot.reload()
     except Exception:
         pass
-    log.append(f"· 指纹库更新：{len(sigs)} 个签名 / {len(parsed['families'])} 个家族，"
-               f"被动特征 {len(payload['passive'])} 条")
+    log.append(f"· 指纹库更新：{len(sigs)} 个签名 / {fams} 个家族，"
+               f"被动特征 {len(payload.get('passive') or [])} 条 ← {used}")
     return {"ok": True, "detail": _honeypot_stats(), "error": ""}
+
+async def _run_honeypot(log: list[str]) -> dict[str, Any]:
+    errs: list[str] = []
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=60.0), follow_redirects=True) as c:
+        for u in _honeypot_urls():
+            log.append(f"· 拉取蜜罐指纹 {u}")
+            try:
+                r = await c.get(u)
+                r.raise_for_status()
+                raw = r.content
+                obj = json.loads(raw.decode("utf-8"))
+                if not isinstance(obj, dict):
+                    raise ValueError("不是 JSON 对象")
+            except Exception as e:
+                errs.append(f"{type(e).__name__}: {e}")
+                log.append(f"  失败：{type(e).__name__}: {e}")
+                continue
+            return _install_honeypot(obj, u, hashlib.sha256(raw).hexdigest(), log)
+        text = ""
+        used = ""
+        for url in HONEYPOT_SOURCES:
+            log.append(f"· 回落到公开源 {url}")
+            try:
+                r = await c.get(url)
+                r.raise_for_status()
+                text = r.text
+                used = url
+                break
+            except Exception as e:
+                errs.append(f"{type(e).__name__}: {e}")
+                log.append(f"  失败：{type(e).__name__}: {e}")
+    if not text:
+        return {"ok": False, "detail": _honeypot_stats(),
+                "error": f"指纹库拉取失败（保留旧库）：{errs[-1] if errs else '未知错误'}"
+                         "｜已优先试 97 镜像与官网，公开源需能解析 jsdelivr / raw.githubusercontent"}
+    try:
+        parsed = _parse_honeydet(text)
+    except Exception as e:
+        return {"ok": False, "detail": _honeypot_stats(),
+                "error": f"指纹库解析失败（保留旧库）：{type(e).__name__}: {e}"}
+    fam_list = [f for f in parsed["families"] if not f.startswith("其他")]
+    payload = {
+        "version": datetime.now().strftime("%Y%m%d"),
+        "families": len(fam_list),
+        "family_list": fam_list[:200],
+        "passive": parsed["passive"][:900],
+        "signatures": parsed["signatures"][:2500],
+    }
+    return _install_honeypot(payload, used, hashlib.sha256(text.encode("utf-8")).hexdigest(), log)
 
 def _auto_enabled() -> bool:
     return os.getenv("KB_AUTO_UPDATE", "1").strip().lower() not in ("0", "false", "off", "no")
