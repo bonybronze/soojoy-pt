@@ -706,7 +706,16 @@
                         <textarea id="fs-content" class="inp" spellcheck="false"></textarea>
                       </div>
                     </div>
-                    <div class="hd-tab" data-tab="info" hidden><div id="hd-info"></div></div>
+                    <div class="hd-tab" data-tab="info" hidden><div id="hd-info"></div>
+                      <div class="host-fix-bar" id="hd-fix" hidden>
+                        <div class="host-fix-h"><b>修复方式（客户二选一）</b><span id="hfx-state" class="tag tag-dim">当前：未选择</span></div>
+                        <div class="host-fix-btns">
+                          <button type="button" class="btn primary" data-fix="auto">自动修复</button>
+                          <button type="button" class="btn" data-fix="manual">手动修复</button>
+                        </div>
+                        <pre class="host-fix-log mono" id="hfx-log" hidden></pre>
+                      </div>
+                    </div>
                     <div class="hd-tab" data-tab="audit" hidden><div class="host-audit" id="hd-audit"></div></div>
                   </div>
                 </div>

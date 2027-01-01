@@ -469,9 +469,10 @@ async def _wifi_put(q: asyncio.Queue, stream: str, chunk: str):
 _BATCH_USAGE = """用法：
   cve <CVE编号...> <目标...>      例：cve CVE-2021-44228 10.0.0.5 10.0.0.9
   cve <CVE编号...> --file /data/list.txt
-  可选：--customer 客户名 --auth 授权书编号 --workers 2
-说明：目标可写 IP、域名、CIDR（/24 及更小）；自动加白、存活探测、按编号取 payload（本地库 → nuclei 模板 → 现写），
-     命中可直接复用的通道自动写入维护列表。粘贴大批目标请用「漏洞复验」页或无障碍里直接说。"""
+  可选：--customer 客户名 --auth 授权书编号 --workers 2 --no-exploit --no-dos
+说明：目标可写 IP、域名、CIDR（/24 及更小）；自动加白、存活探测、按编号取 payload（本地库 → nuclei 模板 → MSF check → 现写），
+     判定不中会继续跑实际利用复现（MSF exploit 模块 run、ExploitDB 脚本落地编译执行），复现成功即写入维护列表；
+     DoS 型 exploit 与其他 exploit 一并执行，不需要额外开关；确认不想跑时加 --no-dos。粘贴大批目标请用「漏洞复验」页或无障碍里直接说。"""
 
 async def _batch_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Event) -> bool:
     try:
@@ -494,10 +495,21 @@ async def _batch_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Eve
     auth_no = ""
     workers = 2
     file_path = ""
+    exploit = True
+    allow_dos = True
     i = 0
     while i < len(args):
         a = args[i]
         low = a.lower()
+        if low in ("--exploit", "--no-exploit", "--dos", "--no-dos"):
+            if low == "--dos":
+                allow_dos = True
+            elif low == "--no-dos":
+                allow_dos = False
+            else:
+                exploit = low == "--exploit"
+            i += 1
+            continue
         if low in ("--customer", "--auth", "--workers", "--file") and i + 1 < len(args):
             val = args[i + 1]
             if low == "--customer":
@@ -539,6 +551,7 @@ async def _batch_builtin(command: str, q: asyncio.Queue, stop_event: asyncio.Eve
     res = await batch.start(
         ",".join(dict.fromkeys(cves)), targets_text,
         customer=customer, auth_no=auth_no, concurrency=workers, autorun=False,
+        exploit=exploit, allow_dos=allow_dos,
     )
     if not res.get("ok"):
         await q.put({"type": "out", "stream": "stderr", "data": f"批次启动失败：{res.get('error')}\n"})

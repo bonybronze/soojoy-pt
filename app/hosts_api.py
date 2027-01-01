@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import access_hosts as ah, revshell
+from . import access_hosts as ah, autofix, revshell
 from .kali import kali
 
 router = APIRouter(prefix="/api/hosts", tags=["hosts"])
@@ -48,6 +48,10 @@ class FsPathIn(BaseModel):
 class RevPayloadIn(BaseModel):
     lhost: str = ""
     shell: str = "auto"
+
+class FixIn(BaseModel):
+    mode: str = ""
+    plan: str = ""
 
 @router.get("")
 async def list_hosts(status: str = ""):
@@ -184,6 +188,24 @@ async def exec_host(hid: str, body: ExecIn):
     except Exception as e:
         ah.add_audit("host.exec_error", hid, f"{type(e).__name__}: {e}"[:300], "web")
         return JSONResponse(status_code=502, content={"ok": False, "error": f"{type(e).__name__}: {e}"})
+
+@router.post("/{hid}/fix")
+async def set_fix(hid: str, body: FixIn):
+    h = ah.get_host(hid)
+    if not h:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "主机不存在"})
+    mode = (body.mode or "").strip().lower()
+    if mode == "auto":
+        r = await autofix.auto_fix(h)
+        code = 200 if r.get("ok") else 502
+        return JSONResponse(status_code=code, content=r)
+    if mode == "manual":
+        return autofix.manual_fix(h, body.plan)
+    if mode == "clear":
+        ah.update_host(hid, {"fix_mode": "", "fix_log": ""}, actor="web")
+        ah.add_audit("host.fix_clear", hid, "清除修复方式选择", "web")
+        return {"ok": True, "mode": ""}
+    return JSONResponse(status_code=400, content={"ok": False, "error": "mode 只能是 auto / manual / clear"})
 
 @router.get("/{hid}/fs/list")
 async def fs_list(hid: str, path: str = ""):

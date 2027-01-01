@@ -654,12 +654,14 @@ class BatchIn(BaseModel):
     customer: str = ""
     auth_no: str = ""
     concurrency: int = 2
+    exploit: bool = True
+    allow_dos: bool = True
 
 @app.post("/api/batch")
 async def batch_start(body: BatchIn):
     res = await batch.start(
         body.cves, body.targets, customer=body.customer, auth_no=body.auth_no,
-        concurrency=body.concurrency,
+        concurrency=body.concurrency, exploit=body.exploit, allow_dos=body.allow_dos,
     )
     if not res.get("ok"):
         return JSONResponse({"ok": False, "error": res.get("error")}, status_code=400)

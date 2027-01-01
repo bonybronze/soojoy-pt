@@ -3910,7 +3910,7 @@ const MENU_AI = [
   { n: 7, name: "存活 / 连通探测", desc: "ping 4 包 + curl 响应头，先确认主机在线与 HTTP 可达", cmd: "ping / curl", kind: "url", tag: "HOST", prompt: "目标主机 / URL", def: "127.0.0.1", build: (v) => "ping -c 4 " + hostOnly(v) + "; curl -sS -I --max-time 6 " + ensureScheme(v) },
   { n: 8, name: "端口 / 服务扫描", desc: "nmap -sV -Pn，识别端口与服务版本", cmd: "nmap -sV -Pn <目标>", kind: "url", tag: "HOST", prompt: "扫描目标（IP / 域名）", def: "127.0.0.1", build: (v) => "nmap -sV -Pn " + hostOnly(v) },
   { n: 9, name: "Web 指纹识别", desc: "whatweb 识别 CMS / 框架 / 中间件", cmd: "whatweb <URL>", kind: "url", tag: "URL", prompt: "目标 URL", def: "http://127.0.0.1:8090", build: (v) => "whatweb --color=never " + ensureScheme(v) },
-  { n: 10, name: "批量漏洞复验（编号 + 目标清单）", desc: "输 CVE 编号 + 粘贴目标 txt：自动加白 → 存活探测 → 取 payload（库→nuclei→MSF→现写）→ 批量验证 → 命中直接入维护列表", cmd: "verify", kind: "cmd", run: "verify" },
+  { n: 10, name: "批量漏洞复验（编号 + 目标清单）", desc: "输 CVE 编号 + 粘贴目标 txt：自动加白 → 存活探测 → 取 payload（库→nuclei→MSF→现写）→ 批量判定 → 实际利用复现（MSF exploit / EDB 脚本）→ 复现成功直接入维护列表", cmd: "verify", kind: "cmd", run: "verify" },
   { n: 0, name: "返回主菜单", desc: "回到编号菜单", cmd: "back", kind: "back" },
 ];
 
@@ -3934,7 +3934,8 @@ const TERM_HELP = [
   "    ai / 序号 1   AI 菜单：标准 / 轻量 / 深度 / 全技能 / 爆破 / 自定义向导 / 存活探测 / nmap / whatweb",
   "    scan          完整 9 步自定义向导 · ai <URL> 带目标直接按默认打法开跑 · brute 弱口令 12 专项",
   "    verify        批量漏洞复验：输 CVE 编号 + 粘贴目标清单 txt（.end 结束），自动加白、存活探测、",
-  "                  按编号取 payload（库→nuclei 模板→MSF 模块 check→现写）、批量验证，命中可用价值直接写入维护列表，不再二次确认",
+  "                  按编号取 payload（库→nuclei 模板→MSF 模块 check→现写）、批量判定，判定不中接着跑实际利用复现",
+  "                  （MSF exploit 模块 run、ExploitDB 公开脚本落地编译执行，DoS 型同样执行），复现成功直接写入维护列表",
   "                  verify stop <批次号> 中止 · verify list 最近批次 · 免确认，无障碍模式同一流程",
   "    kb <关键词>   检索本地技能库（789 个/攻防 251，只读不执行）：kb all 全库 · kb cat 分类 · kb show 名称",
   "    wifi / WiFi   无线审计（大小写均可）：wifi 自检网卡与工具 · wifi prepare 补固件和工具 ·",
@@ -6448,7 +6449,7 @@ const TCM = {
       title: "[VERIFY] 批量漏洞复验 · 输 CVE 编号 + 粘贴目标清单，自动加白并开跑",
       steps: [
         { key: "cves", q: "漏洞编号（多个用逗号或空格分隔，例：CVE-2021-44228 CVE-2017-0144）", type: "text", def: head, validate: (v) => /cve-\d{4}-\d{3,}/i.test(String(v || "")) ? "" : "请填写形如 CVE-2021-44228 的编号" },
-        { key: "targets", q: "粘贴目标清单 txt 全文（每行一个 URL / IP / 域名，支持 CIDR），粘贴完单独一行输入 .end 结束", type: "multiline", hint: "收到后自动加白，仅测这些编号，命中可用价值直接写入维护列表" },
+        { key: "targets", q: "粘贴目标清单 txt 全文（每行一个 URL / IP / 域名，支持 CIDR），粘贴完单独一行输入 .end 结束", type: "multiline", hint: "收到后自动加白，仅测这些编号；判定不中会继续跑实际利用复现，复现成功直接写入维护列表" },
         { key: "customer", q: "客户名称 / 授权编号（可空，直接回车跳过）", type: "text", def: "", required: false },
       ],
       onDone: (a) => this.startVerify(a),
@@ -8175,7 +8176,8 @@ const HostUI = {
     if (k === "webshell") return "通过 Webshell 执行命令（PHP 命令型 / Eval 型），输出可能带页面噪音；可先执行 whoami、pwd。";
     if (k === "winrm") return "WinRM 内置执行暂未开放，请在「终端」用 evil-winrm / netexec 连接该主机；此处仅登记凭据与台账。";
     if (k === "revshell") return "反弹 Shell 会话请在「终端」的监听会话中交互；此处仅保存回连信息。";
-    if (k === "vuln") return "该资产来自批量漏洞复验命中，仅记录靶点、漏洞编号与证据；进一步利用请在「终端」按该编号取 payload 或打法执行。";
+    if (k === "vuln") return "该资产来自批量漏洞复验命中或实际利用复现，备注里带证据原文、复现方式（MSF 模块 / EDB 编号）、修复口径与复测命令；把备注里的修补建议发给客户，修完按其中 verify 命令复测即可覆盖证据链。";
+    if (k === "revshell") return "该资产来自实际利用复现回弹的会话，会话号与证据已记录；备注里写明修复前先收口会话。会话随容器重启失效，重连前先确认目标仍在授权范围内。";
     return "输入命令回车执行（如 whoami、ls -la /var/www、systemctl status nginx）；命令在客户主机上执行并写入审计。";
   },
 
@@ -8359,9 +8361,46 @@ const HostUI = {
       ["标签", (c.tags || []).join("、") || "—"],
       ["备注 / 授权说明", c.notes || "—"],
       ["清理记录", c.cleanup_note || "—"],
+      ["修复方式", c.fix_mode === "auto" ? "自动修复（控制台代执行）" : c.fix_mode === "manual" ? "手动修复（客户自行处理）" : "未选择（客户在下方按钮二选一）"],
+      ["修复记录", c.fix_log || "—"],
     ];
     $("hd-info").innerHTML = `<table class="host-info-table"><tbody>${rows.map(([k, v]) =>
       `<tr><th>${this.esc(k)}</th><td>${this.esc(v)}</td></tr>`).join("")}</tbody></table>`;
+    this.renderFixBar();
+  },
+
+  renderFixBar() {
+    const c = this.current;
+    const box = $("hd-fix");
+    if (!box) return;
+    if (!c) { box.hidden = true; return; }
+    box.hidden = false;
+    const cur = c.fix_mode || "";
+    $("hfx-state").textContent = cur === "auto" ? "当前：自动修复" : cur === "manual" ? "当前：手动修复" : "当前：未选择";
+    box.querySelectorAll("[data-fix]").forEach((b) => {
+      b.classList.toggle("btn-ghost", b.dataset.fix !== cur);
+      b.onclick = () => this.setFix(b.dataset.fix);
+    });
+  },
+
+  async setFix(mode) {
+    const c = this.current;
+    if (!c) return;
+    if (mode === "auto" && !confirm(`自动修复将由控制台通过该条通道（${this.kindCn(c.kind)}）在目标上执行补丁与收口动作：\n关闭 SMBv1、开启 RDP NLA、apt/yum 升级到最新安全包，并回显结果。\n确认现在执行？`)) return;
+    if (mode === "manual" && !confirm("选手动修复：本条目保留证据与修复口径，由客户按工单自行处理，控制台不再代执行。确认？")) return;
+    try {
+      const r = await api(`/api/hosts/${c.id}/fix`, { method: "POST", body: JSON.stringify({ mode, plan: c.notes || "" }) });
+      if (mode === "auto" && r && r.steps) {
+        const txt = r.steps.map((s) => `$ ${s.cmd}\n${s.out || ""}`).join("\n---\n");
+        toast(r.ok ? "自动修复执行完成" : "自动修复有步骤失败，见修复记录", r.ok ? "ok" : "err");
+        $("hfx-log").hidden = false;
+        $("hfx-log").textContent = txt.slice(0, 6000);
+      } else {
+        toast(mode === "auto" ? "自动修复未执行：" + (r.error || "") : "已标记为手动修复", mode === "auto" ? "err" : "ok");
+      }
+      await this.load({ silent: true });
+      this.renderHead();
+    } catch (e) { toast("修复操作失败：" + e.message, "err"); }
   },
 
   renderAudit() {

@@ -237,8 +237,9 @@ TOOL_SCHEMAS = [
             "description": (
                 "批量漏洞复验：客户给出准确 CVE 编号和一批目标（IP/域名/CIDR），对每个目标逐个判定该漏洞是否仍可利用。"
                 "自动完成：目标解析与自动加白、存活探测、按编号取 payload（本地库 → nuclei 模板 → MSF 模块 check → 现写探针）、"
-                "限速批量执行、判定可利用/已修复/无法确认/不可达，命中可直接复用的通道自动写入维护列表。"
-                "当用户说“测一下这几个漏洞修没修”“批量验一下 CVE-xxxx”时调用；单目标深挖仍用普通渗透流程。"
+                "限速批量判定，判定未命中后继续跑实际利用复现（MSF exploit 模块 run 抓会话、ExploitDB 公开脚本落地编译执行，DoS 型同样执行），"
+                "复现成功或拿到可直接复用的通道自动写入维护列表。"
+                "当用户说“测一下这几个漏洞修没修”“批量验一下 CVE-xxxx”“复现一下”时调用；单目标深挖仍用普通渗透流程。"
             ),
             "parameters": {
                 "type": "object",
@@ -248,6 +249,8 @@ TOOL_SCHEMAS = [
                     "customer": {"type": "string", "description": "客户名称（可选，报告留痕用）"},
                     "auth_no": {"type": "string", "description": "授权书编号（可选，报告留痕用）"},
                     "concurrency": {"type": "integer", "description": "同时探测的目标数，默认 2，最大 6"},
+                    "exploit": {"type": "boolean", "description": "是否在执行判定后继续跑实际利用复现（默认 true；只想看存在性时传 false）"},
+                    "allow_dos": {"type": "boolean", "description": "是否执行 DoS 型 exploit（默认 true，与常规 exploit 一并执行；仅当确认要跳过时传 false）"},
                 },
                 "required": ["cves", "targets"],
             },
@@ -738,6 +741,8 @@ async def _batch_vuln_verify(tid: str, args: dict) -> str:
         customer=str(args.get("customer") or ""),
         auth_no=str(args.get("auth_no") or ""),
         concurrency=int(args.get("concurrency") or 2),
+        exploit=bool(args.get("exploit", True)),
+        allow_dos=bool(args.get("allow_dos", True)),
     )
     if not res.get("ok"):
         return f"[错误] 批量复验未启动：{res.get('error')}"

@@ -26,7 +26,7 @@ _PLAIN_FIELDS = [
     "name", "customer", "kind", "channel", "host", "port", "username",
     "ws_url", "ws_param", "ws_type", "shell_id", "expires_at", "notes",
     "tags", "authorized", "cleanup_note", "rev_lhost", "rev_payload",
-    "via",
+    "via", "fix_mode", "fix_log",
 ]
 _SECRET_FIELDS = {
     "password": "password_enc",
@@ -173,6 +173,8 @@ def _normalize(data: dict, existing: dict | None = None) -> dict:
     h.setdefault("notes", "")
     h.setdefault("expires_at", "")
     h.setdefault("cleanup_note", "")
+    h.setdefault("fix_mode", "")
+    h.setdefault("fix_log", "")
     h.setdefault("authorized", True)
     h.setdefault("status", "active")
     h.setdefault("auth_source", "manual")
