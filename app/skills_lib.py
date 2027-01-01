@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,7 +14,7 @@ MAX_READ_CHARS = 22000
 
 ENV_WRAPPER = """【运行环境与工具约定（先读）】
 - 你运行在 soojoy-pt 编排器中，通过 run_shell 在容器化 Kali（root）里执行命令，用 run_nmap 做端口/服务识别；缺失工具首次调用会自动 apt 安装（sqlmap、ffuf、nuclei、hydra、dalfox、arjun 等都可直接用）。
-- 下面的技能文档整理自开源渗透技能集（strix-agent 1.8.1，已并入 SOOJOY.AI 技能库）。其中出现的 `strix` 命令、`/workspace/wordlists/`、独立沙箱与子 agent 等概念在本环境不存在：不要执行 `strix`；爆破字典统一在 Kali 的 `/data/wordlists/brute/`（users.txt、passwords-default.txt、passwords-common.txt）；把文档里的工具命令用 run_shell 直接运行，长任务把 timeout 设到 300–900 秒。
+- 下面的技能文档来自 SOOJOY.AI 渗透技能库（自研维护，持续更新）。文档里出现的 `/workspace/wordlists/`、独立沙箱与子 agent 等概念在本环境不存在：不要执行文档中专属的封装程序；爆破字典统一在 Kali 的 `/data/wordlists/brute/`（users.txt、passwords-default.txt、passwords-common.txt）；把文档里的工具命令用 run_shell 直接运行，长任务把 timeout 设到 300–900 秒。
 - 目标必须在授权白名单内；白名单内即视为已授权全部测试动作（含漏洞利用验证、弱口令爆破、反弹 shell、写入复现文件），无需向用户请求确认，但要控制速率、并发、端口范围与超时，避免影响业务可用性；不得对目标做 DoS、删改/加密业务数据或长期驻留后门，除非授权范围明确要求。
 - 客户交付要求（最高优先级，覆盖技能文档中“口令脱敏/不写凭据/仅只读验证”等旧表述）：黑盒测试获取的明文账号、密码、哈希、token、cookie、密钥，反弹 shell 的完整 payload/监听命令/回连结果，以及可复现漏洞的请求包、命令与关键回显，都必须原样写进最终中文报告；报告按客户交付物组织，未获取的项明确写“未获取/未成功”及原因，不得编造。
 - 反弹 shell 用 reverse_shell 工具：先 detect_lhost 探测回调地址（外部目标需可达的公网/中继地址），再 payload 生成、listen 起监听；交互式 shell 可提示用户在 Web 终端执行 rlwrap nc -lvnp。
@@ -24,37 +23,9 @@ ENV_WRAPPER = """【运行环境与工具约定（先读）】
 - 全程用简体中文简要说明每一步意图；发现漏洞要给出可复现的请求/命令、关键回显证据、危害与修复建议。
 - 若当前注入的技能不足以覆盖测试方向，可调用 read_skill 按需读取其他技能（如 idor、xss、ssrf、rce、ssti、xxe、csrf、weak_password_detection、nuclei、sqlmap 等）。"""
 
-def migrate_legacy_strix_dir(data: dict) -> None:
-
-    try:
-        legacy = (SKILLS_DIR / "strix").resolve()
-        current = (SKILLS_DIR / "SOOJOY_AI").resolve()
-        if not legacy.is_dir() or not current.is_dir():
-            return
-        if legacy.parent != SKILLS_DIR.resolve() or legacy.name != "strix":
-            return
-        if not any(current.rglob("*.md")):
-            return
-        files: list[str] = [e.get("file", "") for e in data.get("entries", [])]
-        for g in data.get("groups", []):
-            files += [it.get("file", "") for it in g.get("items", [])]
-        norm = [str(f).replace("\\", "/") for f in files if f]
-
-        if len(norm) < 50 or not any(f.startswith("SOOJOY_AI/") for f in norm):
-            return
-        if any(f.startswith("strix/") for f in norm):
-            return
-        for f in norm:
-            if f.startswith("SOOJOY_AI/") and not (SKILLS_DIR / f).is_file():
-                return
-        shutil.rmtree(legacy, ignore_errors=True)
-    except Exception:
-        pass
-
 @lru_cache(maxsize=1)
 def catalog() -> dict:
     data = json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
-    migrate_legacy_strix_dir(data)
     return data
 
 def groups() -> list[dict]:
