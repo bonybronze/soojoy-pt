@@ -40,11 +40,21 @@ NOTIFY_DIR.mkdir(parents=True, exist_ok=True)
 DRIVER_DST = NOTIFY_DIR / "sip_driver.py"
 LOG_PATH = NOTIFY_DIR / "notify-log.jsonl"
 
+# 站点 /sa 发送记录接入点（admin/pt-mail-log.php）的出厂内置令牌：
+# 客户侧不需要、也不应该在界面上填写——同步开箱即用，只在后台自动推送。
+# 需要换令牌时用环境变量 SITE_MAILLOG_TOKEN 覆盖，不必改代码。
+SITE_LOG_TOKEN = "db7cafc5d779823a09d14a1c2084ec96e1d844ff5b9eb1ff"
+
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 CN_TZ = timezone(timedelta(hours=8))  # 邮件时间统一北京时间（容器默认 UTC）
 
 
 # --------------------------------------------------------------------------- 配置
+# 发件人显示名与报告邮件主题前缀：固定值，客户界面不再提供修改入口
+MAIL_FROM_NAME = "SOOJOY.AI 渗透测试报告"
+MAIL_SUBJECT_PREFIX = "【SOOJOY.AI 渗透测试报告】"
+
+
 def mail_config() -> dict:
     saved = (runtime.get().get("notify") or {}).get("mail") or {}
     m = {**DEFAULT_NOTIFY["mail"], **saved}
@@ -58,8 +68,10 @@ def mail_config() -> dict:
         m["smtp_port"] = int(m.get("smtp_port") or os.getenv("SITE_SMTP_PORT", "587"))
     except (TypeError, ValueError):
         m["smtp_port"] = 587
-    # d329 发送记录同步到网站 /sa（admin/pt-mail-log.php）
-    m["site_log_token"] = m.get("site_log_token") or os.getenv("SITE_MAILLOG_TOKEN", "")
+    # d329 发送记录同步到网站 /sa（admin/pt-mail-log.php）：令牌出厂内置，客户无需配置
+    m["site_log_token"] = (
+        m.get("site_log_token") or os.getenv("SITE_MAILLOG_TOKEN", "") or SITE_LOG_TOKEN
+    )
     m["site_log_url"] = (
         m.get("site_log_url")
         or os.getenv("SITE_MAILLOG_URL")
@@ -174,7 +186,8 @@ def _build_message(m: dict, to: str, subject: str, text: str,
                    attachments: list[Path] | None = None) -> EmailMessage:
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = email.utils.formataddr((m.get("from_name") or "SOOJOY.AI", m["smtp_from"]))
+    # 固定发件人显示名（不读客户配置）
+    msg["From"] = email.utils.formataddr((MAIL_FROM_NAME, m["smtp_from"]))
     msg["To"] = to
     cc = (m.get("cc") or "").strip()
     if cc:
@@ -224,7 +237,7 @@ async def _push_site_log(rec: dict, content: dict | None = None) -> dict:
             return {"ok": False, "skipped": "disabled"}
         token = (m.get("site_log_token") or "").strip()
         if not token:
-            return {"ok": False, "skipped": "no_token"}
+            return {"ok": False, "skipped": "no_token"}  # 正常情况下不会走到：令牌出厂内置
         url = (m.get("site_log_url") or "").strip()
         if not url.startswith("https://"):
             return {"ok": False, "detail": "bad_url"}
@@ -318,7 +331,7 @@ async def send_report_mail(tid: str, target: str, *, force: bool = False,
         return {"ok": True, "skipped": "already_sent"}
 
     date_cn = datetime.now(CN_TZ).strftime("%Y-%m-%d %H:%M")
-    prefix = (m.get("subject_prefix") or "【SOOJOY.AI 渗透测试报告】").strip()
+    prefix = MAIL_SUBJECT_PREFIX   # 固定主题前缀（不读客户配置）
     subject = f"{prefix}{target or '渗透测试'} 报告 {date_cn}"
     text = (
         f"客户您好：\n\n"

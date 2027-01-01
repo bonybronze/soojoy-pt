@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import httpx
 import json
 import re
@@ -26,7 +27,23 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 runtime.load()
 
 app = FastAPI(title="soojoy-pt", version="1.0.0")
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class NoCacheStatic(StaticFiles):
+    """静态资源一律要求浏览器回源校验（no-cache + ETag）。
+
+    以前 /static 没有任何缓存头，浏览器会按启发式规则把 app.js 长期留在本地，
+    OTA 热更后页面拿到的是新 index.html + 旧 app.js，典型表现是
+    「Cannot set properties of null (setting 'value')」这类报错。
+    """
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return resp
+
+
+app.mount("/static", NoCacheStatic(directory=str(STATIC_DIR)), name="static")
 app.include_router(terminal.router)
 app.include_router(hosts_api.router)
 app.include_router(proxy_manager.router)
@@ -111,6 +128,9 @@ except Exception as _e:  # noqa: BLE001
 # ---------------------------------------------------------------------------
 _PUBLIC_API = {
     "/api/health",
+    # 错误上报（d361）：登录页自己出问题也要能报，所以放行；
+    # 服务端有去重 + 每小时 20 条上限，站点侧还有按 IP 限流。
+    "/api/client-error",
     "/api/auth/status",
     "/api/auth/setup",
     "/api/auth/login",
@@ -360,6 +380,49 @@ async def health():
         "provider": runtime.active_provider().get("id", ""),
         "has_key": bool(runtime.active_provider().get("api_key")),
     }
+
+
+class ClientErrorIn(BaseModel):
+    kind: str = "js"
+    message: str = ""
+    page: str = ""
+    stack: str = ""
+
+
+@app.post("/api/client-error")
+async def client_error(payload: ClientErrorIn):
+    """控制台前端错误上报（d361）。
+
+    前端 window.onerror / unhandledrejection 触发，转投站点的错误上报接入点
+    （站长后台「错误上报」区块查看）。去重/限流在
+    install_report.report_error 里做；这里永远返回 ok:true，
+    上报失败绝不影响控制台任何功能。
+    """
+    install_report.report_error_async(
+        payload.kind or "js",
+        payload.message or "未提供错误信息",
+        payload.page or "",
+        payload.stack or "",
+    )
+    return {"ok": True}
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception(request: Request, exc: Exception):
+    """未捕获的服务端异常：上报错误摘要并返回统一 JSON。"""
+    try:
+        import traceback
+
+        detail = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+        install_report.report_error_async(
+            "server",
+            (request.method + " " + request.url.path + " → " + detail)[:500],
+            request.url.path,
+            traceback.format_exc()[-900:],
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return JSONResponse({"ok": False, "error": "服务器内部错误"}, status_code=500)
 
 
 @app.get("/api/config")
@@ -1645,16 +1708,48 @@ async def report_followup(tid: str, body: FollowupIn):
     }
 
 
+_STAMP_CACHE = {}
+
+
+def _static_stamp(name: str) -> str:
+    """给静态资源 URL 追加“构建戳”（文件内容哈希前 8 位）。
+
+    为什么需要：浏览器里可能还存着“当年没有 no-cache 头”的老 app.js，
+    普通 F5 不会重新下载，于是出现新 index.html + 旧 app.js 的错配，
+    典型报错是「通知配置加载失败：Cannot set properties of null (setting 'value')」。
+    文件一改 URL 就变，浏览器必然换新副本，不必等版本号升级。
+    """
+    try:
+        p = STATIC_DIR / name
+        mt = p.stat().st_mtime
+        hit = _STAMP_CACHE.get(name)
+        if hit and hit[0] == mt:
+            return hit[1]
+        stamp = hashlib.md5(p.read_bytes()).hexdigest()[:8]
+        _STAMP_CACHE[name] = (mt, stamp)
+        return stamp
+    except Exception:
+        return ""
+
+
 @app.get("/")
 async def index():
     # 入口 HTML 不缓存：版本号 query 只负责带哈希的静态资源，HTML 本身必须每次校验，
     # 否则手机/浏览器会一直用旧 index.html 引用旧 app.js，表现为“更新了但手机版没更新”。
     # d354：?v= 改成按当前版本号动态替换，避免 index.html 里的写死版本号忘记改，
     # 导致 OTA 热更了 app.js 但浏览器仍加载旧的（安装/终端新交互看不到效果）。
+    # d361：app.js 额外带内容哈希构建戳，改一次就换一次 URL。
     try:
         ver = updater.current_version()
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         html = re.sub(r"\?v=[0-9A-Za-z._-]+", f"?v={ver}", html)
+        stamp = _static_stamp("app.js")
+        if stamp:
+            html = re.sub(
+                r"/static/app\.js\?v=([0-9A-Za-z._-]+)",
+                lambda m: f"/static/app.js?v={m.group(1)}-{stamp}",
+                html,
+            )
         return HTMLResponse(html, headers={"Cache-Control": "no-cache, must-revalidate"})
     except Exception:
         return FileResponse(

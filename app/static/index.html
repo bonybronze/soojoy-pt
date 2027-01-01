@@ -1326,26 +1326,9 @@
                 <span class="field-l">抄送（可选，多个用逗号分隔）</span>
                 <input id="nm-cc" class="inp" placeholder="boss@example.com">
               </label>
-              <div class="field-row">
-                <label class="field"><span class="field-l">发件人显示名</span>
-                  <input id="nm-fromname" class="inp" placeholder="SOOJOY.AI 渗透测试报告"></label>
-                <label class="field"><span class="field-l">主题前缀</span>
-                  <input id="nm-subject" class="inp" placeholder="【SOOJOY.AI 渗透测试报告】"></label>
-              </div>
               <label class="switch-line"><input type="checkbox" id="nm-attach-html" checked> 附件：HTML 报告</label>
               <label class="switch-line"><input type="checkbox" id="nm-attach-md" checked> 附件：Markdown 报告</label>
               <label class="switch-line"><input type="checkbox" id="nm-auto" checked> 报告就绪后自动触发（关闭后仅能手动点「发送通知」）</label>
-
-              <div class="site-log-box">
-                <div class="site-log-h">☁ 发送记录同步到网站 /sa 后台</div>
-                <label class="switch-line"><input type="checkbox" id="nm-site-en" checked> 启用同步（每次发送结果写入 /sa 邮件记录）</label>
-                <label class="field"><span class="field-l">接收地址</span>
-                  <input id="nm-site-url" class="inp mono" placeholder="https://www.soojoy.net/admin/pt-mail-log.php" autocomplete="off"></label>
-                <label class="field"><span class="field-l">接收令牌（pt_log_token / 面板密钥）</span>
-                  <input id="nm-site-token" class="inp mono" type="password" placeholder="留空 = 不修改（也可用环境变量 SITE_MAILLOG_TOKEN）" autocomplete="new-password"></label>
-                <label class="switch-line"><input type="checkbox" id="nm-site-content" checked> 同时保存邮件正文与报告 MD/HTML 内容（含目标凭据，仅存网站 webroot 外，/sa 登录后可查看）</label>
-                <div class="hint">同步是 best-effort：令牌错误、网络不通或网站限流都不影响实际发信，仅在下方本机记录里标注「同步失败」。</div>
-              </div>
 
               <div class="form-error" id="nm-err"></div>
               <div class="actions">
@@ -1370,13 +1353,6 @@
                 <input id="nm-pass" class="inp mono" type="password" placeholder="留空 = 不修改（环境变量优先）" autocomplete="new-password"></label>
               <label class="field"><span class="field-l">发件地址 From</span>
                 <input id="nm-from" class="inp mono" placeholder="admin@soojoy.net"></label>
-            </div>
-
-            <div class="card notify-log-card">
-              <div class="card-h"><span class="tag">[LOG]</span> 邮件发送记录
-                <button class="mini" id="btn-nm-refresh" type="button">刷新</button>
-              </div>
-              <div class="notify-log" id="nm-logs"><div class="empty">暂无发送记录</div></div>
             </div>
           </div>
         </section>
@@ -1803,6 +1779,6 @@ localhost
 
   <script src="/static/site-logo.js?v=20261230d348"></script>
   <script src="/static/clock-font.js?v=20261230d348"></script>
-  <script src="/static/app.js?v=20270101d361"></script>
+  <script src="/static/app.js?v=20270101d361b"></script>
 </body>
 </html>

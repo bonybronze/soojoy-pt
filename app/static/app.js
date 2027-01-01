@@ -2877,40 +2877,41 @@ function openHelpView() { renderOverlay("help"); }
 let notifyData = null;
 
 function notifyMailFromForm() {
+  // 逐字段容错读取：元素缺失（旧 HTML/新 JS 错配）时给默认值而不是抛错
   return {
-    enabled: $("nm-enabled").checked,
-    to: $("nm-to").value.trim(),
-    cc: $("nm-cc").value.trim(),
-    from_name: $("nm-fromname").value.trim(),
-    subject_prefix: $("nm-subject").value.trim(),
-    attach_html: $("nm-attach-html").checked,
-    attach_md: $("nm-attach-md").checked,
-    smtp_host: $("nm-host").value.trim(),
-    smtp_port: Number($("nm-port").value) || 587,
-    smtp_user: $("nm-user").value.trim(),
-    smtp_from: $("nm-from").value.trim(),
-    smtp_pass: $("nm-pass").value,
-    site_log_enabled: $("nm-site-en").checked,
-    site_log_url: $("nm-site-url").value.trim(),
-    site_log_token: $("nm-site-token").value,
-    site_log_content: $("nm-site-content").checked,
+    enabled: nmGetChk("nm-enabled"),
+    to: nmGetVal("nm-to").trim(),
+    cc: nmGetVal("nm-cc").trim(),
+    /* 发件人显示名与主题前缀固定，不再让客户修改 */
+    from_name: "SOOJOY.AI 渗透测试报告",
+    subject_prefix: "【SOOJOY.AI 渗透测试报告】",
+    attach_html: nmGetChk("nm-attach-html", true),
+    attach_md: nmGetChk("nm-attach-md", true),
+    smtp_host: nmGetVal("nm-host").trim(),
+    smtp_port: Number(nmGetVal("nm-port")) || 587,
+    smtp_user: nmGetVal("nm-user").trim(),
+    smtp_from: nmGetVal("nm-from").trim(),
+    smtp_pass: nmGetVal("nm-pass"),
+    /* 发送记录同步（含正文/报告留档）固定开启，客户界面不再暴露相关选项 */
+    site_log_enabled: true,
+    site_log_content: true,
   };
 }
 function notifyCallFromForm() {
   return {
-    enabled: $("nc-enabled").checked,
-    sip_host: $("nc-host").value.trim(),
-    sip_port: Number($("nc-port").value) || 5060,
-    transport: $("nc-transport").value,
-    sip_user: $("nc-user").value.trim(),
-    sip_pass: $("nc-pass").value,
-    caller_id: $("nc-caller").value.trim(),
-    called_number: $("nc-number").value.trim(),
-    register: $("nc-register").checked,
-    call_timeout: Number($("nc-timeout").value) || 75,
-    tts_voice: $("nc-voice").value.trim(),
-    tts_cluster: $("nc-cluster").value.trim(),
-    speak_text: $("nc-speak").value.trim(),
+    enabled: nmGetChk("nc-enabled"),
+    sip_host: nmGetVal("nc-host").trim(),
+    sip_port: Number(nmGetVal("nc-port")) || 5060,
+    transport: nmGetVal("nc-transport", "udp") || "udp",
+    sip_user: nmGetVal("nc-user").trim(),
+    sip_pass: nmGetVal("nc-pass"),
+    caller_id: nmGetVal("nc-caller").trim(),
+    called_number: nmGetVal("nc-number").trim(),
+    register: nmGetChk("nc-register", true),
+    call_timeout: Number(nmGetVal("nc-timeout")) || 75,
+    tts_voice: nmGetVal("nc-voice").trim(),
+    tts_cluster: nmGetVal("nc-cluster").trim(),
+    speak_text: nmGetVal("nc-speak").trim(),
   };
 }
 function updateNavDots(n) {
@@ -2919,53 +2920,53 @@ function updateNavDots(n) {
   if (dm) dm.hidden = !(m.enabled && m.to);
   if (dc) dc.hidden = !(c.enabled && c.sip_host && c.called_number);
 }
+// 通知表单读写一律走这三个"查不到元素就跳过"的小工具：
+// 从前是 $("x").value = ...，一旦浏览器还挂着旧 app.js 或 HTML 与 JS 版本错配
+// （例如接收令牌输入框已删掉、旧脚本还去写它），就会抛
+// "Cannot set properties of null (setting 'value')" 并弹出"通知配置加载失败"。
+function nmSetVal(id, v) { const el = $(id); if (el) el.value = (v === undefined || v === null ? "" : v); }
+function nmSetChk(id, v) { const el = $(id); if (el) el.checked = !!v; }
+function nmSetPh(id, v) { const el = $(id); if (el) el.placeholder = v; }
+function nmGetVal(id, dflt) { const el = $(id); return el ? el.value : (dflt || ""); }
+function nmGetChk(id, dflt) { const el = $(id); return el ? !!el.checked : !!dflt; }
 function fillNotifyForms(n) {
-  const m = n.mail || {}, c = n.call || {};
+  const m = (n && n.mail) || {}, c = (n && n.call) || {};
   const nmErr = $("nm-err"), ncErr = $("nc-err");
   if (nmErr) nmErr.textContent = "";
   if (ncErr) ncErr.textContent = "";
-  $("nm-enabled").checked = !!m.enabled;
-  $("nm-to").value = m.to || "";
-  $("nm-cc").value = m.cc || "";
-  $("nm-fromname").value = m.from_name || "";
-  $("nm-subject").value = m.subject_prefix || "";
-  $("nm-attach-html").checked = m.attach_html !== false;
-  $("nm-attach-md").checked = m.attach_md !== false;
-  $("nm-host").value = m.smtp_host || "";
-  $("nm-port").value = m.smtp_port || 587;
-  $("nm-user").value = m.smtp_user || "";
-  $("nm-from").value = m.smtp_from || "";
-  $("nm-pass").value = "";
-  $("nm-pass").placeholder = m.smtp_pass_set
+  nmSetChk("nm-enabled", m.enabled);
+  nmSetVal("nm-to", m.to || "");
+  nmSetVal("nm-cc", m.cc || "");
+  nmSetChk("nm-attach-html", m.attach_html !== false);
+  nmSetChk("nm-attach-md", m.attach_md !== false);
+  nmSetVal("nm-host", m.smtp_host || "");
+  nmSetVal("nm-port", m.smtp_port || 587);
+  nmSetVal("nm-user", m.smtp_user || "");
+  nmSetVal("nm-from", m.smtp_from || "");
+  nmSetVal("nm-pass", "");
+  nmSetPh("nm-pass", m.smtp_pass_set
     ? "已保存授权码（留空不修改；环境变量优先）"
-    : "未配置，可填站点 SMTP 授权码（留空则用环境变量）";
+    : "未配置，可填站点 SMTP 授权码（留空则用环境变量）");
 
-  $("nm-site-en").checked = m.site_log_enabled !== false;
-  $("nm-site-url").value = m.site_log_url || "https://www.soojoy.net/admin/pt-mail-log.php";
-  $("nm-site-token").value = "";
-  $("nm-site-token").placeholder = m.site_log_token_set
-    ? "已保存接收令牌（留空不修改；环境变量优先）"
-    : "未配置，粘贴 pt_log_token 或面板密钥（留空则不同步）";
-  $("nm-site-content").checked = m.site_log_content !== false;
 
-  $("nc-enabled").checked = !!c.enabled;
-  $("nc-host").value = c.sip_host || "";
-  $("nc-port").value = c.sip_port || 5060;
-  $("nc-transport").value = c.transport || "udp";
-  $("nc-user").value = c.sip_user || "";
-  $("nc-pass").value = "";
-  $("nc-pass").placeholder = c.sip_pass_set ? "已保存 SIP 密码（留空不修改）" : "留空表示不修改";
-  $("nc-caller").value = c.caller_id || "";
-  $("nc-number").value = c.called_number || "";
-  $("nc-register").checked = c.register !== false;
-  $("nc-timeout").value = c.call_timeout || 75;
-  $("nc-voice").value = c.tts_voice || "";
-  $("nc-cluster").value = c.tts_cluster || "";
-  $("nc-speak").value = c.speak_text || "";
+  nmSetChk("nc-enabled", c.enabled);
+  nmSetVal("nc-host", c.sip_host || "");
+  nmSetVal("nc-port", c.sip_port || 5060);
+  nmSetVal("nc-transport", c.transport || "udp");
+  nmSetVal("nc-user", c.sip_user || "");
+  nmSetVal("nc-pass", "");
+  nmSetPh("nc-pass", c.sip_pass_set ? "已保存 SIP 密码（留空不修改）" : "留空表示不修改");
+  nmSetVal("nc-caller", c.caller_id || "");
+  nmSetVal("nc-number", c.called_number || "");
+  nmSetChk("nc-register", c.register !== false);
+  nmSetVal("nc-timeout", c.call_timeout || 75);
+  nmSetVal("nc-voice", c.tts_voice || "");
+  nmSetVal("nc-cluster", c.tts_cluster || "");
+  nmSetVal("nc-speak", c.speak_text || "");
 
   const auto = n.auto_on_report !== false;
-  $("nm-auto").checked = auto;
-  $("nc-auto").checked = auto;
+  nmSetChk("nm-auto", auto);
+  nmSetChk("nc-auto", auto);
   updateNavDots(n);
 }
 function notifyLogRow(l) {
@@ -2974,25 +2975,24 @@ function notifyLogRow(l) {
   const cls = l.skipped ? "warn" : (l.ok ? "ok" : "err");
   const tag = l.skipped ? "跳过" : (l.ok ? "成功" : "失败");
   const detail = l.detail ? esc(l.detail) : (l.subject ? esc(l.subject) : "");
-  let sync = "";
-  if (l.site_push && l.site_push.skipped) {
-    sync = `<span class="nl-sync skip" title="${esc(l.site_push.skipped)}">☁ 未同步</span>`;
-  } else if (l.site_push && l.site_push.ok) {
-    sync = `<span class="nl-sync ok" title="已写入网站 /sa 后台">☁ 已存 /sa</span>`;
-  } else if (l.site_push) {
-    sync = `<span class="nl-sync err" title="${esc(l.site_push.detail || ("HTTP " + (l.site_push.status || "")))}">☁ 同步失败</span>`;
-  }
+  /* 站点留档状态不再展示给客户（后台静默进行） */
   return `<div class="nl-row ${cls}"><span class="nl-time">${esc(t)}</span>` +
     `<span class="nl-tag">${tag}</span><span class="nl-who">${esc(who)}</span>` +
-    `<span class="nl-detail">${detail}${sync}</span></div>`;
+    `<span class="nl-detail">${detail}</span></div>`;
 }
 function renderNotifyLogs(logs) {
   const mail = (logs || []).filter((l) => l.channel === "mail").slice(0, 15);
   const call = (logs || []).filter((l) => l.channel === "call").slice(0, 15);
-  $("nm-logs").innerHTML = mail.length
-    ? mail.map(notifyLogRow).join("") : '<div class="empty">暂无发送记录</div>';
-  $("nc-logs").innerHTML = call.length
-    ? call.map(notifyLogRow).join("") : '<div class="empty">暂无外呼记录</div>';
+  const mailBox = $("nm-logs");   // 邮件发送记录卡已从界面移除
+  if (mailBox) {
+    mailBox.innerHTML = mail.length
+      ? mail.map(notifyLogRow).join("") : '<div class="empty">暂无发送记录</div>';
+  }
+  const callBox = $("nc-logs");
+  if (callBox) {
+    callBox.innerHTML = call.length
+      ? call.map(notifyLogRow).join("") : '<div class="empty">暂无外呼记录</div>';
+  }
 }
 async function loadNotifyConfig() {
   try {
@@ -3118,7 +3118,8 @@ function bindNotify() {
   });
   $("btn-nm-test").addEventListener("click", testNotifyMail);
   $("btn-nc-test").addEventListener("click", testNotifyCall);
-  $("btn-nm-refresh").addEventListener("click", loadNotifyConfig);
+  const nmRefresh = $("btn-nm-refresh");
+  if (nmRefresh) nmRefresh.addEventListener("click", loadNotifyConfig);
   $("btn-nc-refresh").addEventListener("click", loadNotifyConfig);
   $("nm-auto").addEventListener("change", () => { $("nc-auto").checked = $("nm-auto").checked; });
   $("nc-auto").addEventListener("change", () => { $("nm-auto").checked = $("nc-auto").checked; });
@@ -10485,3 +10486,38 @@ function initWifiView() {
   WifiUI.loadGpu(false);
 }
 
+/* 错误上报（d361）：前端脚本错误 / Promise 未捕获异常 → /api/client-error →
+   转投站长后台的「错误上报」区块。自身静默失败，绝不弹提示。 */
+function reportClientError(kind, message, page, stack) {
+  try {
+    if (!message) return;
+    const body = JSON.stringify({
+      kind: String(kind || "js").slice(0, 40),
+      message: String(message).slice(0, 500),
+      page: String(page || "").slice(0, 120),
+      stack: String(stack || "").slice(0, 900),
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon("/api/client-error", new Blob([body], { type: "application/json" }));
+      return;
+    }
+    fetch("/api/client-error", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body,
+      keepalive: true,
+    }).catch(function () {});
+  } catch (e) { /* 上报本身绝不报错 */ }
+}
+window.addEventListener("error", function (e) {
+  /* 只上报路径，不带协议+主机端口：避免把客户控制台的访问地址带出去 */
+  const where = String(e.filename || "").replace(/^[a-zA-Z]+:\/\/[^\/]+/, "");
+  reportClientError("js", e.message || "脚本错误",
+    where + ":" + (e.lineno || 0),
+    (e.error && e.error.stack) || "");
+});
+window.addEventListener("unhandledrejection", function (e) {
+  const r = e.reason || {};
+  reportClientError("promise", r.message || String(r),
+    location.hash || location.pathname, r.stack || "");
+});

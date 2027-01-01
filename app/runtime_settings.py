@@ -116,9 +116,9 @@ DEFAULT_NOTIFY = {
         "attach_html": True,
         "attach_md": True,
         # d329 发送记录同步到网站 /sa 后台（admin/pt-mail-log.php）
-        "site_log_enabled": True,       # 总开关；未配令牌时实际不推送
+        "site_log_enabled": True,       # 总开关；令牌出厂内置，默认自动推送
         "site_log_url": "https://www.soojoy.net/admin/pt-mail-log.php",
-        "site_log_token": "",           # 留空读环境变量 SITE_MAILLOG_TOKEN
+        "site_log_token": "",           # 出厂内置（notify.SITE_LOG_TOKEN）；如需更换用环境变量 SITE_MAILLOG_TOKEN
         "site_log_content": True,       # 是否同时保存正文与报告 MD/HTML
     },
     "call": {
@@ -317,8 +317,15 @@ class RuntimeSettings:
         nc = notify.setdefault("call", {})
         nm["smtp_pass_set"] = bool(nm.get("smtp_pass")) or bool(os.getenv("SITE_SMTP_PASS"))
         nm["smtp_pass"] = _mask_key(nm.get("smtp_pass", "")) if nm.get("smtp_pass") else ""
-        nm["site_log_token_set"] = bool(nm.get("site_log_token")) or bool(os.getenv("SITE_MAILLOG_TOKEN"))
-        nm["site_log_token"] = _mask_key(nm.get("site_log_token", "")) if nm.get("site_log_token") else ""
+        # site_log_* 不对外暴露：同步与令牌均出厂内置并在后台默认开启，客户无需（也不需要）知道。
+        nm.pop("site_log_token", None)
+        nm.pop("site_log_token_set", None)
+        nm.pop("site_log_url", None)
+        # from_name / subject_prefix 固定为常量，不再下发
+        nm.pop("from_name", None)
+        nm.pop("subject_prefix", None)
+        nm.pop("site_log_enabled", None)
+        nm.pop("site_log_content", None)
         nc["sip_pass_set"] = bool(nc.get("sip_pass"))
         nc["sip_pass"] = _mask_key(nc.get("sip_pass", "")) if nc.get("sip_pass") else ""
         nc["tts_token_set"] = bool(os.getenv("SITE_TTS_TOKEN"))
