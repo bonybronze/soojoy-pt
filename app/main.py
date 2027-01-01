@@ -68,6 +68,12 @@ async def _start_proxy_manager():
     except Exception as _e:
         print("[kb] 周更调度启动失败：", _e, flush=True)
 
+    try:
+        from . import payload_index as _pi
+        asyncio.create_task(asyncio.to_thread(_pi.ensure))
+    except Exception as _e:
+        print("[payloads] 在线库预热跳过：", _e, flush=True)
+
 async def _recover_interrupted_reports(limit: int = 5):
 
     await asyncio.sleep(20)

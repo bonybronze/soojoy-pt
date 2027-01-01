@@ -2212,10 +2212,10 @@ async function startAiScan() {
   const pf = await runPreflight(url, skills, preset, "expert");
   if (pf && pf.blockers && pf.blockers.length) {
     err.textContent = pf.blockers.join("；");
-    toast(pf.blockers.join("；"), "err", 7000);
+    toast(pf.blockers.join("；"), "err", 30000);
     return;
   }
-  if (pf) toast(preflightToast(pf), "ok", 7000);
+  if (pf) toast(preflightToast(pf), "ok", 30000);
 
   setScanRunning(true);
   const stepsCard = $("scan-steps-card");

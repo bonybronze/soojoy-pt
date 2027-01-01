@@ -29,6 +29,7 @@ skill_drafts = _opt("skill_drafts")
 model_chain = _opt("model_chain")
 payloads = _opt("payloads")
 cve_db = _opt("cve_db")
+payload_index = _opt("payload_index")
 
 KB_TASKS = tuple(getattr(kb_update, "ALL_TASKS", ()) or ())
 
@@ -243,6 +244,19 @@ def _model_item() -> dict[str, Any]:
     return _item("model", "AI 模型通道", cnt, status="ok" if has else "missing",
                  note="" if has else "未配置 API Key，无法启动 AI 测试", at=time.time())
 
+def _idx_txt() -> str:
+    if payload_index is None:
+        return "未启用"
+    try:
+        payload_index.ensure()
+        c = payload_index.count()
+    except Exception:
+        return "读取失败"
+    if not c.get("cves"):
+        return "无（首次更新会拉取）"
+    return (f"{_num(c.get('cves'))} 条 CVE（EDB {_num(c.get('edb'))} / nuclei {_num(c.get('nuc'))} / "
+            f"MSF {_num(c.get('msf'))} / PoC {_num(c.get('poc'))}，版本 {c.get('version') or '未知'}）")
+
 def _verify_item() -> dict[str, Any]:
     pc = {"total": 0, "builtin": 0, "draft": 0}
     if payloads is not None:
@@ -266,14 +280,14 @@ def _verify_item() -> dict[str, Any]:
         msf_txt = "MSF 级 不可用"
     if cve_db is None:
         cnt = (f"payload {_num(total)} 条（内置 {_num(pc.get('builtin'))} / 现写 {_num(pc.get('draft'))}）"
-               f" · {msf_txt} · 编号索引 无（本版无 CVE 库，按技能库与 nuclei 模板）")
+               f" · {msf_txt} · 在线索引 {_idx_txt()} · 编号索引 无（本版无 CVE 库，按技能库与 nuclei 模板）")
         return _item("verify", "批量漏洞复验（payload 库 + 编号索引）", cnt,
                      at=time.time(), status="ok" if total > 0 else "stale",
                      note="" if total > 0 else "payload 库为空，批量复验会退化为现写",
                      repair=False)
     cnt = (
         f"payload {_num(total)} 条（内置 {_num(pc.get('builtin'))} / 现写 {_num(pc.get('draft'))}）"
-        f" · {msf_txt} · 编号索引 {'有' if ready else '无'} · CVE {_num(idx_count)} 条"
+        f" · {msf_txt} · 在线索引 {_idx_txt()} · 编号索引 {'有' if ready else '无'} · CVE {_num(idx_count)} 条"
     )
     note = "" if total > 0 and ready else "编号索引未建，首次查编号会自动构建（数十秒）"
     return _item("verify", "批量漏洞复验（payload 库 + CVE 编号索引）", cnt,
@@ -367,6 +381,14 @@ def _summary(snap: dict) -> str:
         parts.append("模板 " + m["payload"]["count_text"].split(" 条")[0].replace("nuclei 模板 ", ""))
     if "verify" in m:
         parts.append("复验 payload " + m["verify"]["count_text"].split(" 条")[0].replace("payload ", "") + " 条")
+    idx = "0"
+    if payload_index is not None:
+        try:
+            idx = str(int((payload_index.count() or {}).get("cves") or 0))
+        except Exception:
+            idx = "0"
+    if idx not in ("", "0"):
+        parts.append("在线 payload " + _num(idx) + " 条")
     if "selflearn" in m:
         raw = m["selflearn"]["count_text"].split("待审草稿 ")[-1].split(" 份")[0]
         parts.append("自学草稿 " + str(int(raw or 0)) + " 份")

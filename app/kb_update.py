@@ -18,6 +18,11 @@ import httpx
 from . import config, hexbrain_fetch, honeypot, skill_kb
 from .kali import kali
 
+try:
+    from . import payload_index
+except Exception:
+    payload_index = None
+
 DATA_DIR = Path(config.settings.data_dir)
 STATE_PATH = DATA_DIR / "kb-versions.json"
 SKILLS_ROOT = Path(config.settings.skills_kb_dir)
@@ -308,6 +313,26 @@ async def _run_payload(log: list[str]) -> dict[str, Any]:
             if await _template_count() > 0:
                 break
     detail = await _kali_status_bundle()
+    log.append("· 在线 payload 索引（EDB / nuclei / MSF / PoC）…")
+    if payload_index is None:
+        detail["index"] = {}
+        log.append("  本版无在线索引模块，跳过")
+    else:
+        try:
+            idx = await asyncio.to_thread(payload_index.refresh, True, log)
+        except Exception as e:
+            idx = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        if idx.get("ok"):
+            cnt = idx.get("meta") or {}
+            detail["index"] = cnt
+            log.append(
+                f"  在线索引就绪：{cnt.get('cves') or 0} 条 CVE（EDB {cnt.get('edb') or 0} / "
+                f"nuclei {cnt.get('nuc') or 0} / MSF {cnt.get('msf') or 0} / PoC {cnt.get('poc') or 0}），"
+                f"版本 {cnt.get('version') or '未知'}"
+            )
+        else:
+            detail["index"] = {}
+            log.append(f"  在线索引未更新：{idx.get('error') or '-'} {(idx.get('detail') or [''])[0]}")
     ok = int(detail.get("templates") or 0) > 0 and bool(detail.get("exploitdb"))
     err = ""
     if not ok:

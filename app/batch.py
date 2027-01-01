@@ -22,6 +22,11 @@ try:
 except Exception:
     cve_db = None
 
+try:
+    from . import payload_index
+except Exception:
+    payload_index = None
+
 DATA = Path(config.settings.data_dir) / "batches"
 REPORTS = Path(config.settings.data_dir) / "reports"
 
@@ -324,7 +329,7 @@ async def _template_desc(cve: str) -> str:
         return ""
     return (out or "").strip()[:1500]
 
-async def _draft_payload(cve: str) -> dict | None:
+async def _draft_payload(cve: str, refs: list[str] | None = None) -> dict | None:
     item = {"id": cve.upper(), "severity": "", "cvss": "", "products": [], "desc": ""}
     if cve_db is not None:
         try:
@@ -357,9 +362,11 @@ async def _draft_payload(cve: str) -> dict | None:
     user = (
         f"漏洞：{item['id']}（{item.get('severity') or '未知'}，CVSS {item.get('cvss')}）\n"
         f"产品：{', '.join(item.get('products') or [])[:200]}\n"
-        f"描述：{item.get('desc') or ''}\n\n"
-        "写一个能判定该目标是否存在此漏洞的 bash 探针。"
+        f"描述：{item.get('desc') or ''}\n"
     )
+    if refs:
+        user += "可参考的公开资料（只当线索，不要照搬整段利用代码）：\n" + "\n".join(f"- {r}" for r in refs[:6]) + "\n"
+    user += "\n写一个能判定该目标是否存在此漏洞的 bash 探针。"
     try:
         client = AsyncOpenAI(
             base_url=provider["base_url"], api_key=provider["api_key"], timeout=90,
@@ -499,6 +506,32 @@ async def _msf_probe(cve: str, module: str, host: str, port: int | None) -> dict
                 "access": {"kind": "vuln", "host": host, "port": port or 0}}
     return {"state": "unknown", "evidence": ev, "value": "", "access": {}}
 
+def _index_rec(cve: str) -> dict:
+    if payload_index is None:
+        return {}
+    try:
+        payload_index.ensure()
+        if not payload_index.available():
+            return {}
+        return payload_index.get(cve) or {}
+    except Exception:
+        return {}
+
+def _index_refs(rec: dict) -> list[str]:
+    refs: list[str] = []
+    for e in (rec.get("edb") or [])[:2]:
+        if not isinstance(e, dict):
+            continue
+        refs.append(
+            f"ExploitDB {e.get('id')} {e.get('desc') or ''}"
+            f"（{e.get('path') or ''}，verified={e.get('verified') or '?'}）"
+        )
+    for p in (rec.get("poc") or [])[:2]:
+        if not isinstance(p, dict):
+            continue
+        refs.append(f"公开 PoC {p.get('repo') or ''} {p.get('url') or ''}（星 {p.get('stars') or 0}）")
+    return [r[:220] for r in refs]
+
 async def _resolve_payload(cve: str, b: dict, cache: dict) -> dict | None:
     if cve in cache:
         return cache[cve]
@@ -519,19 +552,31 @@ async def _resolve_payload(cve: str, b: dict, cache: dict) -> dict | None:
         cache[cve] = resolved
         _emit(b, f"payload 命中 nuclei 模板：{cve} → {tpl}")
         return resolved
-    mods = await _msf_modules_for(cve)
+    rec = _index_rec(cve)
+    if rec:
+        _emit(b, f"{cve} 在线索引命中：EDB {len(rec.get('edb') or [])} / "
+                f"nuclei {len(rec.get('nuc') or [])} / MSF {len(rec.get('msf') or [])} / "
+                f"PoC {len(rec.get('poc') or [])}")
+    mods = [str(x) for x in (rec.get("msf") or []) if str(x).strip()]
+    if not mods:
+        mods = await _msf_modules_for(cve)
     if mods:
         resolved = {"kind": "msf", "name": f"msf {mods[0]}", "module": mods[0], "modules": mods, "cve": cve}
         cache[cve] = resolved
         _emit(b, f"payload 命中 MSF 模块：{cve} → {mods[0]}（共 {len(mods)} 个可用）")
         return resolved
+    refs = _index_refs(rec)
+    if refs:
+        _emit(b, f"{cve} 用在线索引线索写探针（{len(refs)} 条参考）")
     _emit(b, f"没有现成 payload，正在现写：{cve}")
-    meta = await _draft_payload(cve)
+    meta = await _draft_payload(cve, refs)
     if not meta:
         cache[cve] = None
         _emit(b, f"{cve} 现写失败，标记无法验证", "warn")
         return None
-    resolved = {"kind": "draft", "name": meta.get("name") or cve, "script": payloads.read_probe(meta), "cve": cve}
+    tag = f"（参考 {refs[0][:40]}）" if refs else ""
+    resolved = {"kind": "draft", "name": (meta.get("name") or cve) + tag,
+                "script": payloads.read_probe(meta), "cve": cve, "refs": refs}
     cache[cve] = resolved
     _emit(b, f"现写完成并已存入 payload 库：{cve}")
     return resolved
@@ -671,6 +716,16 @@ async def run(bid: str) -> dict:
     _save(b)
     sem = asyncio.Semaphore(max(1, int(b.get("concurrency") or 2)))
     payload_cache: dict[str, Any] = {}
+    if payload_index is not None:
+        try:
+            st = await asyncio.to_thread(payload_index.sync)
+        except Exception as e:
+            st = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        if st.get("ok"):
+            _emit(b, f"payload 库已对齐 97：版本 {st.get('version') or '未知'}"
+                     + ("（本次已更新）" if st.get("updated") else "（已是最新）"))
+        else:
+            _emit(b, f"payload 库拉取失败，先用本地缓存：{st.get('error') or '-'}", "warn")
     try:
         await asyncio.gather(*[
             _probe_target(b, t, payload_cache, sem) for t in b.get("targets") or []
