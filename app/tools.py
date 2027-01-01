@@ -3,7 +3,7 @@ import re
 import shlex
 
 from . import (
-    access_hosts, config, cve_db, events, guard, hexbrain, honeypot, ledger_tools, msf, noise,
+    access_hosts, config, cve_db, events, guard, hexbrain, honeypot, kbgate, ledger_tools, msf, noise,
     revshell, selfnet, shell_stream, skill_kb, skills_lib,
 )
 from .kali import TOOL_PACKAGES, kali
@@ -708,6 +708,9 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
 
     if honeypot.tripped(tid) and name != "report_honeypot":
         return "[已停止] 本任务已判定目标为蜜罐/诱捕环境，全部测试已紧急终止，不再执行任何命令。请直接输出收尾说明。"
+    gate = kbgate.blocked(tid, name)
+    if gate:
+        return gate
     events.manager.emit(tid, "tool.call", {"name": name, "arguments": args})
     try:
         if name == "run_nmap":
@@ -742,7 +745,7 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
 
-    if name in ("run_shell", "run_nmap", "host_exec") and isinstance(result, str) and result:
+    if name in ("run_nmap", "run_shell", "host_exec") and isinstance(result, str) and result:
         hits = honeypot.scan_output(result)
         if hits and not honeypot.tripped(tid):
             result += (
@@ -759,6 +762,20 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
             )
         except Exception:
             pass
+    try:
+        if name in kbgate._LOOKUP:
+            kbgate.note_lookup(tid, name, args, result)
+        else:
+            new_keys = kbgate.note_output(tid, name, result)
+            if new_keys and isinstance(result, str):
+                result += (
+                    "\n\n[指纹门槛] 本轮拿到新的目标指纹：" + "、".join(new_keys[:6])
+                    + "。按硬性规则，下一次探测/利用动作会被拦下，必须先查库："
+                    "hb_cve(action=\"search\", query=\"<组件 版本>\")、hb_plan_tests(feature=...)、"
+                    "search_skill_kb(query=...)、read_skill(skill=...)、cve_lookup(query=...) 任选其一并拿到结果。"
+                )
+    except Exception:
+        pass
     return result
 
 async def run_direct(tid: str, command: str):
