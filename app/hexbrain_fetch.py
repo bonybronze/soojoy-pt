@@ -28,6 +28,21 @@ def _sha256_file(path: Path) -> str:
             h.update(block)
     return h.hexdigest()
 
+def _candidates(url: str) -> list[str]:
+    out: list[str] = []
+    try:
+        from . import mirrors
+
+        for base in mirrors.bases("hexbrain"):
+            u = base + "hexbrain.db.gz"
+            if u not in out:
+                out.append(u)
+    except Exception:
+        out = []
+    if url and url not in out:
+        out.append(url)
+    return out
+
 def download_gz(url: str, gz_path: Path) -> tuple[str, int]:
     req = urllib.request.Request(url, headers={"User-Agent": "soojoy-pt-hexbrain-fetch/1.0"})
     h = hashlib.sha256()
@@ -119,8 +134,27 @@ def install(url: str, db_final: Path, force: bool) -> int:
         except Exception as e:
             _log(f"现有库校验未通过，将重新下载：{e}")
 
-    _log(f"开始下载：{url}")
-    gz_sha, gz_bytes = download_gz(url, gz_tmp)
+    _log(f"候选源：{' , '.join(_candidates(url))}")
+    gz_sha = ""
+    gz_bytes = 0
+    errors: list[str] = []
+    for u in _candidates(url):
+        try:
+            _log(f"开始下载：{u}")
+            gz_sha, gz_bytes = download_gz(u, gz_tmp)
+            if gz_bytes > 1024 * 1024:
+                break
+            errors.append(f"{u} 体积异常 {gz_bytes}")
+        except Exception as e:
+            errors.append(f"{u} -> {type(e).__name__}: {e}")
+            _log(f"源不可用：{u}（{type(e).__name__}）")
+            gz_sha, gz_bytes = "", 0
+            try:
+                gz_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if not gz_bytes:
+        raise RuntimeError("全部下载源不可用：" + " | ".join(errors[:3]))
     _log(f"下载完成 {gz_bytes / 1048576:.1f} MB，解压中…")
     db_sha, db_bytes = decompress(gz_tmp, db_new)
     _log(f"解压完成 {db_bytes / 1048576:.1f} MB，校验中…")

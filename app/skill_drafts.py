@@ -16,7 +16,7 @@ from .runtime_settings import runtime
 
 ROOT = Path(os.getenv("SKILL_DRAFTS_DIR", str(Path(config.settings.data_dir) / "skill-drafts")))
 MAX_DRAFTS = int(os.getenv("SKILL_DRAFTS_MAX", "60"))
-MIN_TOOL_STEPS = int(os.getenv("SKILL_DRAFT_MIN_STEPS", "5"))
+MIN_TOOL_STEPS = int(os.getenv("SKILL_DRAFT_MIN_STEPS", "3"))
 _ENABLED = os.getenv("SKILL_DRAFT", "1").strip().lower() not in ("0", "false", "off", "no")
 
 _SYSTEM = """你是渗透测试知识沉淀助手。根据一次真实任务的执行记录，写一份可复用的「技能」（SKILL.md）。
@@ -55,6 +55,10 @@ def list_drafts() -> dict[str, Any]:
             body = (d / "SKILL.md").read_text(encoding="utf-8", errors="ignore")
         except OSError:
             pass
+        try:
+            ts = float(meta.get("created_at") or d.stat().st_mtime)
+        except (TypeError, ValueError):
+            ts = d.stat().st_mtime
         items.append({
             "slug": d.name,
             "title": meta.get("title") or d.name,
@@ -62,8 +66,8 @@ def list_drafts() -> dict[str, Any]:
             "tags": meta.get("tags") or "",
             "tid": meta.get("tid") or "",
             "target": meta.get("target") or "",
-            "created_at": meta.get("created_at") or d.stat().st_mtime,
-            "created_str": time.strftime("%Y-%m-%d %H:%M", time.localtime(meta.get("created_at") or d.stat().st_mtime)),
+            "created_at": ts,
+            "created_str": time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)),
             "lines": body.count("\n") + 1,
         })
     return {"ok": True, "enabled": _ENABLED, "total": len(items), "items": items,

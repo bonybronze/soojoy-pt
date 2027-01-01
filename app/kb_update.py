@@ -424,9 +424,9 @@ async def _run_skills(log: list[str]) -> dict[str, Any]:
     }
 
 async def _run_hexbrain(log: list[str], force: bool = False) -> dict[str, Any]:
-    if not HEXBRAIN_DB.is_file() and not force:
+    if not HEXBRAIN_DB.is_file() and not force and not _mirror_urls("hexbrain", "hexbrain.db.gz"):
         return {"ok": True, "skipped": True, "detail": _hexbrain_stats(),
-                "error": "库未安装，按策略不自动拉 126MB（可在页面点「安装/强制更新」）"}
+                "error": "库未安装且无镜像源，按策略不直连 GitHub 拉 126MB（可在页面点「安装/强制更新」）"}
     log.append("· 拉取 HexBrain 库（校验失败自动保留旧库）…")
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "app.hexbrain_fetch", *(["--force"] if force else []),
