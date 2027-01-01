@@ -157,13 +157,74 @@ def strategy_block() -> str:
 async def _a(fn, *args, **kw):
     return await asyncio.to_thread(fn, *args, **kw)
 
-def _target_of(tid: str) -> str:
+def _task_meta(tid: str) -> dict:
     try:
         from . import events
-        meta = events.manager.get(tid) or {}
-        return str(meta.get("target") or "")
+        entry = events.manager.get(tid) or {}
+        meta = entry.get("meta") or {}
+        if meta:
+            return meta
+        mf = events.manager.runs_dir / tid / "meta.json"
+        if mf.exists():
+            return json.loads(mf.read_text(encoding="utf-8")) or {}
     except Exception:
-        return ""
+        return {}
+    return {}
+
+def _target_of(tid: str) -> str:
+    return str(_task_meta(tid).get("target") or "").strip()
+
+def chain_tids(tid: str, limit: int = 10) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    cur = (tid or "").strip()
+    while cur and cur not in seen and len(out) < limit:
+        seen.add(cur)
+        out.append(cur)
+        meta = _task_meta(cur)
+        cmd = str(meta.get("command") or "")
+        nxt = cmd.split(":", 1)[1].strip() if cmd.startswith("followup:") else ""
+        cur = nxt or str(meta.get("source_task") or "").strip()
+    return out or ([tid] if tid else [])
+
+_BACKFILLED = False
+
+def _backfill_targets() -> None:
+    global _BACKFILLED
+    if _BACKFILLED:
+        return
+    _BACKFILLED = True
+    try:
+        for it in findings.list_all():
+            if str(it.get("target") or "").strip():
+                continue
+            tgt = _target_of(str(it.get("task_id") or ""))
+            if tgt:
+                findings._update(str(it.get("id") or ""), target=tgt[:200])
+    except Exception:
+        pass
+
+def chain_findings(tid: str) -> list[dict]:
+    _backfill_targets()
+    items: list[dict] = []
+    seen: set[str] = set()
+    for t in chain_tids(tid):
+        for it in findings.list_all(tid=t):
+            if it.get("id") in seen:
+                continue
+            seen.add(it.get("id"))
+            items.append(it)
+    tgt = _target_of(tid)
+    if tgt:
+        for it in findings.list_all(target=tgt):
+            if it.get("id") in seen:
+                continue
+            seen.add(it.get("id"))
+            items.append(it)
+    if len(items) > 1:
+        items.sort(key=lambda i: (-{"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}.get(i.get("severity"), 0),
+                                  i.get("created_at") or 0))
+    return items
 
 async def tool_record_finding(tid: str, args: dict) -> str:
     title = str(args.get("title") or "").strip()
@@ -208,10 +269,21 @@ async def tool_record_finding(tid: str, args: dict) -> str:
             f"P{item['poe']}，状态={findings.STATUS_CN.get(item['status'])}）{warn}")
 
 async def tool_list_findings(tid: str, args: dict) -> str:
-    items = await _a(findings.list_all, None if args.get("all_tasks") else tid)
+    if args.get("all_tasks"):
+        items = await _a(findings.list_all)
+        scope = "全部任务"
+    else:
+        items = await _a(chain_findings, tid)
+        scope = "本任务与续打链"
+        if not items:
+            tgt = _target_of(tid)
+            if tgt:
+                items = await _a(findings.list_all, None, tgt)
+                scope = f"同目标 {tgt} 的历史台账"
     if not items:
         return "台账为空。发现漏洞就用 record_finding 落账（带 request/response/evidence）。"
-    rows = ["| 编号 | 等级 | 漏洞 | 位置 | POE | 状态 | 复测 |", "|---|---|---|---|---|---|---|"]
+    rows = [f"（{scope}，共 {len(items)} 条）",
+            "| 编号 | 等级 | 漏洞 | 位置 | POE | 状态 | 复测 |", "|---|---|---|---|---|---|---|"]
     for it in items:
         rows.append(
             f"| {it['id']} | {findings.SEV_CN.get(it['severity'], it['severity'])} | {it['title']} | "

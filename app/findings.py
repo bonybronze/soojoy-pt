@@ -204,13 +204,9 @@ def render_item_md(it: dict, full: bool = True) -> str:
             lines.append("\n逐字证据：\n> " + it["evidence"][:2000].replace("\n", "\n> "))
     return "\n".join(lines)
 
-def summary_md(tid: str | None = None, target: str | None = None, full: bool = True) -> str:
-    items = list_all(tid=tid, target=target)
+def summary_md_items(items: list[dict], full: bool = True) -> str:
     if not items:
         return ""
-    counts = {k: 0 for k in SEVERITIES}
-    for it in items:
-        counts[it.get("severity") or "medium"] = counts.get(it.get("severity") or "medium", 0) + 1
     head = ("| 编号 | 等级 | 漏洞 | 位置 | 证据等级 | 状态 | 复测 |\n|---|---|---|---|---|---|---|\n")
     rows = []
     for it in items:
@@ -224,3 +220,6 @@ def summary_md(tid: str | None = None, target: str | None = None, full: bool = T
     if full:
         out.append("\n".join(render_item_md(it, full=True) for it in items))
     return "\n".join(out)
+
+def summary_md(tid: str | None = None, target: str | None = None, full: bool = True) -> str:
+    return summary_md_items(list_all(tid=tid, target=target), full=full)

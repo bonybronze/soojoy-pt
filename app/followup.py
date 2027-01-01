@@ -124,12 +124,18 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
         ]
 
     try:
-        ledger = findings.summary_md(tid)
+        from . import ledger_tools as _ledger
+        chain_items = _ledger.chain_findings(tid)
+    except Exception:
+        chain_items = []
+    try:
+        ledger = findings.summary_md_items(chain_items, full=len(chain_items) <= 8) if chain_items else ""
     except Exception:
         ledger = ""
     if ledger:
         parts += [
-            "四、上一轮漏洞台账（每条都带原始请求/响应与复测状态；续测后必须逐条结论）",
+            "四、历史漏洞台账（含本任务与续打链上全部历史落账，每条都带原始请求/响应与复测状态；"
+            "续测必须逐条结论，编号直接取自本表）",
             ledger[:8000],
             "",
         ]
@@ -142,6 +148,7 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
         "2. 新出现的目标、IP 或内网网段必须已在授权白名单内；若被白名单拦截，停止对该新目标的动作并提示用户加白，不得绕过。",
         "3. 仅在授权范围内测试：不做 DoS、不删改或加密业务数据、不部署长期驻留后门；新拿到的权限/会话按规则登记到「维护列表」。",
         "4. 每条历史 finding 都要复测并调用 retest_finding 写结论：still_reproducible（仍可复现）/ fixed（已修复）/ cannot_confirm（无法确认），说明里给出依据；"
+        "编号一律取自第四节历史漏洞台账（本任务新落账为空时不要当作没有历史漏洞，也不要因为 list_findings 只列本任务就跳过复测）；"
         "原证据不要覆盖，不要只凭印象写「已修复」。",
         "5. 结束时生成客户报告，明确区分本轮新增发现、已验证/已修复项与仍未完成项。",
     ]

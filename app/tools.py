@@ -810,6 +810,11 @@ async def dispatch(tid: str, name: str, args: dict) -> str:
         events.manager.emit(tid, "tool.error", {"name": name, "error": f"{type(e).__name__}: {e}"})
         return f"[工具异常] {type(e).__name__}: {e}"
 
+    if name in ledger_tools._HANDLERS and isinstance(result, str) and result.strip():
+        events.manager.emit(tid, "tool.output", {
+            "stream": "stdout", "chunk": f"[{name}] " + result.strip()[:4000] + "\n",
+        })
+
     if name in ("run_nmap", "run_shell", "host_exec") and isinstance(result, str) and result:
         hits = honeypot.scan_output(result)
         if hits and not honeypot.tripped(tid):
