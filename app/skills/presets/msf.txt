@@ -2,14 +2,14 @@
 
 【测试重点：Metasploit 利用链】
 - 本专项不是“把模块都跑一遍”，而是把已经确认的漏洞打成可复现的利用结果并拿到会话。没有指纹依据的模块不跑。
-- 开跑先识别再查库：从响应头（Server / X-Powered-By / X-AspNet-Version）、页面版本号、nmap 服务与 CPE 里落到具体产品+版本后，必须先查库（search_skill_kb / read_skill_kb / cve_lookup / hb_*）再选模块。这是后端硬门槛，未查库直接 run_shell、run_nmap、msf_* 会被拒绝执行。
+- 开跑先识别再查库：从响应头（Server / X-Powered-By / X-AspNet-Version）、页面版本号、nmap 服务与 CPE 里落到具体产品+版本后，必须先查库再选模块。查库顺序：任何版本都先 search_skill_kb、read_skill_kb 定位对应产品打法；本机若有 cve_lookup（CVE 全量库）就按产品与版本查 CVE；若有 hb_*（案例库）就用 hb_search / hb_cve 找同类实战案例。这是后端硬门槛，未查库直接 run_shell、run_nmap、msf_* 会被拒绝执行；本机没有的工具跳过即可，用技能库与打法顶上，不要因此卡住不查。
 - 指纹到模块按产品走，不要凭印象抄模块名：SMB 445 且 Windows 老版本 → ms17_010 系列；Tomcat 且 manager 可达 → tomcat_mgr_upload；WebLogic 7001/14882 → weblogic 反序列化；Struts2 → struts2 s2-045/057/061；Jenkins 脚本控制台 → jenkins_script_console；Redis 6379 未授权 → redis 写计划任务 / 主从复制；SSH/FTP/RDP/VNC/MySQL/PostgreSQL → 对应 login 或弱口令辅助模块；Spring → spring4shell；Log4j2 → log4shell 头注入。映射不确定时先 msf_search 再 msf_info 核对。
 - 每个模块必走四步：msf_search 找候选 → msf_info 看 fullname、targets 与必填项（RHOSTS/RPORT/TARGET/PAYLOAD/LHOST）→ 有 check 就先 msf_check，check 说不可利用就换模块，不要盲 run → msf_run(confirm=true) → msf_sessions 收会话。
 - payload 与 handler 必须配对：LHOST 用 reverse_shell 的 detect_lhost 探测，内网目标用跳板可达地址，不要填 127.0.0.1；只在 80/443 出网的目标把 payload 换成 windows/x64/meterpreter/reverse_http(s) 并配套 handler；4444 被占就换 4445–4455；msf_listener 与 msf_console 的 use exploit/multi/handler 两种起法都可以，但要先把 LHOST/LPORT/PAYLOAD 写对再 exploit -j。
 - 拿到会话只做必要取证：msf_session_cmd 跑 sysinfo、getuid、ipconfig/ifconfig、whoami、ps，够写报告就停；要提权必须先留原始 shell，提权动作仍限定在白名单目标内。
 - 一旦拿到 shell、webshell 或可登录 SSH，立即用 register_access 登记（via 写模块 fullname 或 CVE 编号），状态等人工确认；不要自己建计划任务、服务、账号之类的持久化后门。
 - 清场与留痕：只 kill 自己起的 session 与 job，禁止在 msf_console 里 sessions -K 一把清；删掉自己上传的临时文件与写入的 key；payload 全文、回连结果与关键回显原文必须保留并写进报告。
-- 蜜罐识别：如果目标回显异常统一、端口与服务组合明显不合逻辑、或 msf_check 结果与版本严重矛盾，先按蜜罐处理，调用 report_honeypot 留证并停止对该目标的利用。
+- 蜜罐识别：如果目标回显异常统一、端口与服务组合明显不合逻辑、或 msf_check 结果与版本严重矛盾，先按蜜罐处理并停止对该目标的利用；本机有 report_honeypot 就调用它留指纹与证据，没有该工具时把疑点写进报告单列“疑似蜜罐”并说明判据。
 
 【禁止动作】
 - 用 msf_console 跑 db_nmap 或整段网段的 auxiliary/scanner 扫描。
