@@ -1124,6 +1124,9 @@ function closeStream() {
 }
 function openStream(tid, term, hooks = {}) {
   closeStream();
+  if (term && term.tid && term.tid !== tid) {
+    try { term.clear(); } catch {  }
+  }
 
   TC.auto = true;
   if (term) term.tid = tid;
@@ -2253,6 +2256,7 @@ async function startAiScan() {
     const r = await api("/api/chat", { method: "POST", body: JSON.stringify(body) });
     state.scanTid = r.task_id;
     state.termTaskTid = r.task_id;
+    tcScanTerm.tid = r.task_id;
     switchView("terminal", { reset: true });
     openStream(r.task_id, tcScanTerm, scanHooks());
     setTimeout(focusTcInput, 320);
@@ -2752,6 +2756,12 @@ async function launchFollowupStream(newTid, target, sourceTid, tier) {
 
   try { setScanRunning(true); } catch {  }
   closeOverlays();
+  try {
+    if (tcScanTerm.tid && tcScanTerm.tid !== newTid) {
+      tcScanTerm.clear();
+    }
+    tcScanTerm.tid = newTid;
+  } catch {  }
   try { tcEcho("followup " + (target || "")); } catch {  }
   try { tcSys(`▶ 续测启动：${target || ""} · ${tier || "deep"}档 · 来源任务 ${sourceTid || "-"}`); } catch {  }
   TC.running = true;
@@ -6215,6 +6225,7 @@ const TCM = {
     const evs = (d.task && d.task.events) || [];
     tcScanTerm.seen.clear();
     tcScanTerm.outEl = null;
+    tcScanTerm.tid = tid;
     dismissWelcome();
     evs.forEach((ev, i) => tcScanTerm.render(ev.seq ? ev : Object.assign({}, ev, { seq: "replay-" + i })));
     tcMeta("[回放 " + evs.length + " 个事件]");
