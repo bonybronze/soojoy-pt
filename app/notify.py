@@ -2,19 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import email.utils
 import html
 import json
 import os
 import re
 import shlex
 import shutil
-import smtplib
-import ssl
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from pathlib import Path
 
 import httpx
@@ -32,7 +28,8 @@ NOTIFY_DIR.mkdir(parents=True, exist_ok=True)
 DRIVER_DST = NOTIFY_DIR / "sip_driver.py"
 LOG_PATH = NOTIFY_DIR / "notify-log.jsonl"
 
-SITE_LOG_TOKEN = "db7cafc5d779823a09d14a1c2084ec96e1d844ff5b9eb1ff"
+SITE_MAIL_TOKEN = "aa881005df538205146aa2f8f4547860ad1aae9b365aac13"
+SITE_MAIL_URL = os.getenv("SITE_MAIL_URL") or "https://www.soojoy.net/admin/pt-mail-send.php"
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 CN_TZ = timezone(timedelta(hours=8))
@@ -43,27 +40,8 @@ MAIL_SUBJECT_PREFIX = "【SOOJOY.AI 渗透测试报告】"
 def mail_config() -> dict:
     saved = (runtime.get().get("notify") or {}).get("mail") or {}
     m = {**DEFAULT_NOTIFY["mail"], **saved}
-    m["smtp_pass"] = m.get("smtp_pass") or os.getenv("SITE_SMTP_PASS", "")
-    m["smtp_user"] = m.get("smtp_user") or os.getenv("SITE_SMTP_USER", "")
-    m["smtp_from"] = (
-        m.get("smtp_from") or os.getenv("SITE_SMTP_FROM") or m.get("smtp_user") or ""
-    )
-    m["smtp_host"] = m.get("smtp_host") or os.getenv("SITE_SMTP_HOST", "smtp.qq.com")
-    try:
-        m["smtp_port"] = int(m.get("smtp_port") or os.getenv("SITE_SMTP_PORT", "587"))
-    except (TypeError, ValueError):
-        m["smtp_port"] = 587
-
-    m["site_log_token"] = (
-        m.get("site_log_token") or os.getenv("SITE_MAILLOG_TOKEN", "") or SITE_LOG_TOKEN
-    )
-    m["site_log_url"] = (
-        m.get("site_log_url")
-        or os.getenv("SITE_MAILLOG_URL")
-        or "https://www.soojoy.net/admin/pt-mail-log.php"
-    )
-    m["site_log_enabled"] = bool(m.get("site_log_enabled", True))
-    m["site_log_content"] = bool(m.get("site_log_content", True))
+    m["site_mail_url"] = (os.getenv("SITE_MAIL_URL") or SITE_MAIL_URL).strip()
+    m["site_mail_token"] = (os.getenv("SITE_MAIL_TOKEN") or SITE_MAIL_TOKEN).strip()
     return m
 
 def call_config() -> dict:
@@ -141,145 +119,111 @@ def _md_to_html(md: str) -> str:
         "</div>"
     )
 
-def _send_smtp_sync(msg: EmailMessage, m: dict) -> None:
-    host, port = m["smtp_host"], int(m["smtp_port"])
-    if port == 465:
-        with smtplib.SMTP_SSL(host, port, timeout=25, context=ssl.create_default_context()) as s:
-            s.login(m["smtp_user"], m["smtp_pass"])
-            s.send_message(msg)
-    else:
-        with smtplib.SMTP(host, port, timeout=25) as s:
-            s.ehlo()
-            s.starttls(context=ssl.create_default_context())
-            s.ehlo()
-            s.login(m["smtp_user"], m["smtp_pass"])
-            s.send_message(msg)
+def _report_payload(text: str, attachments: list[Path] | None, archive_md: Path | None = None) -> dict:
 
-def _build_message(m: dict, to: str, subject: str, text: str,
-                   attachments: list[Path] | None = None) -> EmailMessage:
-    msg = EmailMessage()
-    msg["Subject"] = subject
-
-    msg["From"] = email.utils.formataddr((MAIL_FROM_NAME, m["smtp_from"]))
-    msg["To"] = to
-    cc = (m.get("cc") or "").strip()
-    if cc:
-        msg["Cc"] = cc
-    msg.set_content(text)
-    msg.add_alternative(_md_to_html(text), subtype="html")
-    for path in attachments or []:
-        if not path.is_file():
-            continue
-        if path.suffix.lower() == ".html":
-            ctype = "text/html"
-        else:
-            ctype = "text/markdown"
-        maintype, subtype = ctype.split("/", 1)
-        msg.add_attachment(
-            path.read_bytes(), maintype=maintype, subtype=subtype, filename=path.name
-        )
-    return msg
-
-def _mail_content(text: str, attachments: list[Path] | None) -> dict:
-
-    content: dict = {"body": (text or "")[:60000]}
+    payload: dict = {"body": (text or "")[:60000]}
     for p in attachments or []:
         try:
             if not p.is_file():
                 continue
             suf = p.suffix.lower()
             if suf == ".md":
-                content["report_md"] = p.read_text(encoding="utf-8", errors="replace")[:524288]
+                payload["report_md"] = p.read_text(encoding="utf-8", errors="replace")[:524288]
             elif suf in (".html", ".htm"):
-                content["report_html"] = p.read_text(encoding="utf-8", errors="replace")[:524288]
+                payload["report_html"] = p.read_text(encoding="utf-8", errors="replace")[:524288]
         except Exception:
             continue
-    return content
+    if archive_md is not None:
+        try:
+            if archive_md.is_file():
+                payload["report_md_archive"] = archive_md.read_text(encoding="utf-8", errors="replace")[:524288]
+        except Exception:
+            pass
+    return payload
 
-async def _push_site_log(rec: dict, content: dict | None = None) -> dict:
+async def _post_site_mail(payload: dict) -> dict:
 
+    m = mail_config()
+    url = (m.get("site_mail_url") or "").strip()
+    token = (m.get("site_mail_token") or "").strip()
+    if not url.startswith("https://"):
+        return {"ok": False, "detail": "站点发信接口地址不可用"}
+    if not token:
+        return {"ok": False, "detail": "站点发信令牌缺失"}
     try:
-        m = mail_config()
-        if not m.get("site_log_enabled", True):
-            return {"ok": False, "skipped": "disabled"}
-        token = (m.get("site_log_token") or "").strip()
-        if not token:
-            return {"ok": False, "skipped": "no_token"}
-        url = (m.get("site_log_url") or "").strip()
-        if not url.startswith("https://"):
-            return {"ok": False, "detail": "bad_url"}
-
-        payload = {
-            "to": rec.get("to", ""),
-            "cc": m.get("cc", ""),
-            "subject": rec.get("subject", ""),
-            "ok": bool(rec.get("ok")),
-            "detail": (rec.get("detail") or "")[:500],
-            "tid": rec.get("tid", ""),
-            "target": rec.get("target", ""),
-            "attachments": rec.get("attachments") or [],
-            "body": ((content or {}).get("body") or "")[:60000],
-        }
-        if m.get("site_log_content", True) and content:
-            if content.get("report_md"):
-                payload["report_md"] = content["report_md"]
-            if content.get("report_html"):
-                payload["report_html"] = content["report_html"]
-
-        async with httpx.AsyncClient(timeout=10) as cli:
+        async with httpx.AsyncClient(timeout=90) as cli:
             r = await cli.post(
                 url,
                 headers={"X-PT-Token": token, "Content-Type": "application/json"},
                 json=payload,
             )
-        ok = False
         try:
-            ok = r.status_code == 200 and bool(r.json().get("ok"))
+            data = r.json()
         except Exception:
-            ok = False
-        return {"ok": ok, "status": r.status_code}
+            data = {}
+        ok = bool(r.status_code == 200 and data.get("ok"))
+        detail = str(data.get("detail") or data.get("error") or f"HTTP {r.status_code}")[:300]
+        return {"ok": ok, "status": r.status_code, "detail": detail, "id": data.get("id", "")}
     except Exception as e:
-        return {"ok": False, "detail": f"{type(e).__name__}: {e}"[:200]}
-
-async def _record_mail(base: dict, content: dict | None) -> dict:
-
-    base["site_push"] = await _push_site_log(base, content)
-    return log_notify(base)
+        return {"ok": False, "detail": f"{type(e).__name__}: {e}"[:300]}
 
 async def send_mail(to: str, subject: str, text: str, *,
                    attachments: list[Path] | None = None,
                    tid: str = "", channel: str = "mail",
-                   target: str = "") -> dict:
+                   target: str = "", cc: str = "") -> dict:
     m = mail_config()
     to = (to or "").strip()
     if not _EMAIL_RE.match(to):
         return {"ok": False, "skipped": "no_recipient", "detail": "收件邮箱格式不正确或未填写"}
-    if not m.get("smtp_user") or not m.get("smtp_pass"):
-        return {"ok": False, "detail": "站点 SMTP 未配置（SITE_SMTP_USER / SITE_SMTP_PASS）"}
+
+    att_list = [p for p in (attachments or []) if p.is_file()]
+    att_names = [p.name for p in att_list]
+    cc_val = (cc or m.get("cc", "") or "").strip()
+    payload = {
+        "to": to,
+        "cc": cc_val,
+        "subject": subject,
+        "tid": tid,
+        "target": target,
+        **_report_payload(text, att_list, (REPORTS_DIR / f"{tid}.md") if tid else None),
+    }
 
     _emit(tid, "notify.mail", {"status": "sending", "to": to})
-    msg = _build_message(m, to, subject, text, attachments)
-    content = _mail_content(text, attachments)
-    att_names = [p.name for p in (attachments or [])]
-    try:
-        await asyncio.to_thread(_send_smtp_sync, msg, m)
-    except Exception as e:
-        detail = f"{type(e).__name__}: {e}"
-        rec = await _record_mail({
-            "channel": channel, "tid": tid, "target": target, "to": to,
-            "cc": m.get("cc", ""), "subject": subject, "ok": False,
-            "detail": detail, "attachments": att_names,
-        }, content)
-        _emit(tid, "notify.mail", {"status": "failed", "to": to, "detail": detail})
-        return {"ok": False, "detail": detail, "site_push": rec.get("site_push")}
-
-    rec = await _record_mail({
+    r = await _post_site_mail(payload)
+    ok = bool(r.get("ok"))
+    detail = ("站点已发送" if ok else "") or r.get("detail", "")
+    rec = log_notify({
         "channel": channel, "tid": tid, "target": target, "to": to,
-        "cc": m.get("cc", ""), "subject": subject, "ok": True,
-        "attachments": att_names,
-    }, content)
+        "cc": m.get("cc", ""), "subject": subject, "ok": ok,
+        "detail": detail, "attachments": att_names, "via": "site",
+    })
+    if not ok:
+        _emit(tid, "notify.mail", {"status": "failed", "to": to, "detail": detail})
+        return {"ok": False, "detail": detail, "via": "site"}
+
     _emit(tid, "notify.mail", {"status": "sent", "to": to, "subject": subject, "ts": rec["ts"]})
-    return {"ok": True, "to": to, "ts": rec["ts"], "site_push": rec.get("site_push")}
+    return {"ok": True, "to": to, "ts": rec["ts"], "via": "site", "detail": detail}
+
+def report_subject(target: str, tid: str) -> str:
+
+    ts = datetime.now(CN_TZ).strftime("%m-%d %H:%M")
+    tail = (tid.split("-")[-1] if tid else "")[:6]
+    tag = "#" + (tail or "------")
+    return f"渗透测试报告：{target or '授权目标'} · {tag} {ts}"
+
+def report_mail_text(target: str, tid: str) -> str:
+
+    ts = datetime.now(CN_TZ).strftime("%Y-%m-%d %H:%M")
+    return (
+        f"目标：{target or '授权目标'}\n"
+        f"任务：{tid or '未记录'} · {ts}\n\n"
+        "报告内容：漏洞清单、危害说明、复现 PoC、获取到的凭据与反弹 Shell 复现方式，以及修复建议。\n"
+        "附件：报告 HTML 一份（可直接双击打开查看）。\n\n"
+        "说明：本报告由 SOOJOY.AI 渗透测试控制台在授权范围内自动生成，只覆盖探测与验证到的风险，"
+        "不代表目标不存在其他问题；报告含明文凭据，请勿公开转发。\n\n"
+        "如果这份报告对你有帮助，欢迎打赏支持：https://www.soojoy.net/s/\n\n"
+        "—— SOOJOY.AI\n"
+    )
 
 async def send_report_mail(tid: str, target: str, *, force: bool = False,
                           to_override: str = "") -> dict:
@@ -294,21 +238,9 @@ async def send_report_mail(tid: str, target: str, *, force: bool = False,
     if not force and (_meta_notify(tid).get("mail") or {}).get("ok"):
         return {"ok": True, "skipped": "already_sent"}
 
-    date_cn = datetime.now(CN_TZ).strftime("%Y-%m-%d %H:%M")
-    prefix = MAIL_SUBJECT_PREFIX
-    subject = f"{prefix}{target or '渗透测试'} 报告 {date_cn}"
-    text = (
-        f"客户您好：\n\n"
-        f"附件为 {target or '授权目标'} 的授权渗透测试报告（Markdown 与 HTML 两个版本），"
-        f"包含漏洞清单、复现 PoC、获取到的凭据、反弹 Shell 复现方式与修复建议。\n\n"
-        f"本报告由 SOOJOY.AI 自动生成，仅用于授权范围内的安全评估，请勿公开转发。\n\n"
-        f"—— SOOJOY.AI\n"
-    )
+    subject = report_subject(target, tid)
+    text = report_mail_text(target, tid)
     attachments = []
-    if m.get("attach_md", True):
-        p = REPORTS_DIR / f"{tid}.md"
-        if p.is_file():
-            attachments.append(p)
     if m.get("attach_html", True):
         p = REPORTS_DIR / f"{tid}.html"
         if p.is_file():
@@ -325,7 +257,7 @@ async def send_test_mail(to: str = "") -> dict:
         to,
         "【SOOJOY.AI】邮件通知测试",
         "这是一封来自 SOOJOY.AI 渗透控制台的测试邮件。\n\n"
-        "收到本邮件说明客户报告自动发信已配置成功；报告生成时会把 MD/HTML 报告作为附件发送到该邮箱。",
+        "收到本邮件说明客户报告自动发信已配置成功；报告生成时会把 HTML 报告作为附件发送到该邮箱。",
         tid="",
     )
 

@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import access_hosts, agent, auth_store, batch, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, preflight, proxy_manager, qa, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
+from . import access_hosts, agent, auth_store, batch, config, cve_db, events, feedback, findings, followup, graph, guard, honeypot, hosts_api, install_report, kb_update, msf, notify, preflight, proxy_manager, qa, reporting, scan, skill_drafts, skill_kb, skills_lib, terminal, updater, vpn_manager, wifi
 from .kali import kali
 from .runtime_settings import PROVIDER_PRESETS, REPORTS_DIR, runtime
 
@@ -1486,31 +1486,107 @@ def _safe_report_path(tid: str, fmt: str) -> Path | None:
         return None
     return path if path.is_file() else None
 
+def _report_target_of(tid: str) -> str:
+    entry = events.manager.get(tid) or {}
+    meta = entry.get("meta") or {}
+    host = meta.get("target") or meta.get("host") or ""
+    if host:
+        return str(host)
+    mf = events.manager.runs_dir / tid / "meta.json"
+    if mf.exists():
+        try:
+            return str(json.loads(mf.read_text(encoding="utf-8")).get("target", "") or "")
+        except Exception:
+            return ""
+    return ""
+
 @app.get("/api/reports")
 async def list_reports():
-    items = []
-    for p in sorted(REPORTS_DIR.glob("*.md"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
+    rows: dict[str, dict] = {}
+    files = sorted(REPORTS_DIR.glob("*.md"), key=lambda x: x.stat().st_mtime, reverse=True)[:300]
+    for p in files:
+        try:
+            st = p.stat()
+        except Exception:
+            continue
         tid = p.stem
-        entry = events.manager.get(tid) or {}
-        meta = entry.get("meta") or {}
-        host = meta.get("target") or meta.get("host") or ""
-        if not host:
-
-            mf = events.manager.runs_dir / tid / "meta.json"
-            if mf.exists():
-                try:
-                    host = json.loads(mf.read_text(encoding="utf-8")).get("target", "")
-                except Exception:
-                    host = ""
-        items.append({
-            "id": tid,
-            "host": host,
-            "created": int(p.stat().st_mtime),
-            "size": p.stat().st_size,
-            "md_url": f"/api/reports/{tid}/download?fmt=md",
-            "html_url": f"/api/reports/{tid}/download?fmt=html",
-        })
+        host = _report_target_of(tid)
+        key = (host or "").strip().lower() or f"#{tid}"
+        created = int(st.st_mtime)
+        cur = rows.get(key)
+        if cur is None:
+            rows[key] = {
+                "id": tid,
+                "host": host,
+                "created": created,
+                "size": st.st_size,
+                "runs": 1,
+                "ids": [tid],
+                "md_url": f"/api/reports/{tid}/download?fmt=md",
+                "html_url": f"/api/reports/{tid}/download?fmt=html",
+            }
+        else:
+            cur["runs"] += 1
+            if len(cur["ids"]) < 20:
+                cur["ids"].append(tid)
+    items = sorted(rows.values(), key=lambda r: r["created"], reverse=True)[:100]
     return {"ok": True, "reports": items}
+
+@app.post("/api/reports/{tid}/regenerate")
+async def regenerate_report(tid: str):
+    if not _TID_RE.match(tid):
+        return JSONResponse({"ok": False, "error": "任务 ID 非法"}, status_code=400)
+    md_path = REPORTS_DIR / f"{tid}.md"
+    if not md_path.is_file() and not (REPORTS_DIR / f"{tid}.html").is_file():
+        return JSONResponse({"ok": False, "error": "报告不存在"}, status_code=404)
+
+    target = _report_target_of(tid)
+    final = ""
+    try:
+        for ev in events.manager.history(tid):
+            if ev.get("type") == "agent.final":
+                final = str((ev.get("data") or {}).get("text", "") or "")
+    except Exception:
+        final = ""
+
+    async def _job():
+        try:
+            await reporting.generate_client_report(tid, target, final)
+        except Exception:
+            pass
+
+    _spawn(_job())
+    return {"ok": True, "generating": True, "id": tid, "target": target}
+
+class ReportMailIn(BaseModel):
+    to: str = ""
+    cc: str = ""
+    note: str = ""
+
+@app.post("/api/reports/{tid}/mail")
+async def mail_report(tid: str, body: ReportMailIn):
+    if not _TID_RE.match(tid):
+        return JSONResponse({"ok": False, "error": "任务 ID 非法"}, status_code=400)
+    md_path = REPORTS_DIR / f"{tid}.md"
+    html_path = REPORTS_DIR / f"{tid}.html"
+    if not md_path.is_file() and not html_path.is_file():
+        return JSONResponse({"ok": False, "error": "报告不存在"}, status_code=404)
+    to = (body.to or "").strip()
+    if not to:
+        return JSONResponse({"ok": False, "error": "请填写收件邮箱"}, status_code=400)
+
+    target = _report_target_of(tid)
+    attachments = [html_path] if html_path.is_file() else []
+    subject = notify.report_subject(target, tid)
+    text = (body.note or "").strip() or notify.report_mail_text(target, tid)
+    res = await notify.send_mail(
+        to, subject, text,
+        attachments=attachments, tid=tid, target=target,
+        cc=(body.cc or "").strip(),
+    )
+    if not res.get("ok"):
+        return JSONResponse({"ok": False, "error": res.get("detail") or "发送失败", "to": to}, status_code=502)
+    return {"ok": True, "to": to, "attachments": [p.name for p in attachments], "detail": res.get("detail", "")}
 
 @app.get("/api/reports/{tid}/download")
 async def download_report(tid: str, fmt: str = "html", inline: bool = False):

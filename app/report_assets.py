@@ -1,9 +1,24 @@
 from __future__ import annotations
 
+import base64
 import json
+from pathlib import Path
 from typing import Any
 
-BG_URL = "/static/assets/bg.gif"
+_BG_FALLBACK = "/static/assets/bg.gif"
+
+def _bg_url() -> str:
+
+    try:
+        p = Path(__file__).resolve().parent / "static" / "assets" / "bg.gif"
+        raw = p.read_bytes()
+        if raw:
+            return "data:image/gif;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:
+        pass
+    return _BG_FALLBACK
+
+BG_URL = _bg_url()
 
 REPORT_EXTRA_CSS = """
 /* ===== 报告透明化 + 3D 资产云 ===== */

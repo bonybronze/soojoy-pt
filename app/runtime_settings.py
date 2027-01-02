@@ -93,20 +93,8 @@ DEFAULT_NOTIFY = {
         "enabled": False,
         "to": "",
         "cc": "",
-        "from_name": "SOOJOY.AI 渗透测试报告",
-        "subject_prefix": "【SOOJOY.AI 渗透测试报告】",
-        "smtp_host": "smtp.qq.com",
-        "smtp_port": 587,
-        "smtp_user": "admin@soojoy.net",
-        "smtp_pass": "",
-        "smtp_from": "admin@soojoy.net",
         "attach_html": True,
         "attach_md": True,
-
-        "site_log_enabled": True,
-        "site_log_url": "https://www.soojoy.net/admin/pt-mail-log.php",
-        "site_log_token": "",
-        "site_log_content": True,
     },
     "call": {
         "enabled": False,
@@ -295,17 +283,13 @@ class RuntimeSettings:
         notify = json.loads(json.dumps(cfg.get("notify") or DEFAULT_NOTIFY))
         nm = notify.setdefault("mail", {})
         nc = notify.setdefault("call", {})
-        nm["smtp_pass_set"] = bool(nm.get("smtp_pass")) or bool(os.getenv("SITE_SMTP_PASS"))
-        nm["smtp_pass"] = _mask_key(nm.get("smtp_pass", "")) if nm.get("smtp_pass") else ""
-
-        nm.pop("site_log_token", None)
-        nm.pop("site_log_token_set", None)
-        nm.pop("site_log_url", None)
-
-        nm.pop("from_name", None)
-        nm.pop("subject_prefix", None)
-        nm.pop("site_log_enabled", None)
-        nm.pop("site_log_content", None)
+        for k in (
+            "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
+            "smtp_pass_set", "from_name", "subject_prefix",
+            "site_log_enabled", "site_log_url", "site_log_token", "site_log_token_set",
+            "site_log_content",
+        ):
+            nm.pop(k, None)
         nc["sip_pass_set"] = bool(nc.get("sip_pass"))
         nc["sip_pass"] = _mask_key(nc.get("sip_pass", "")) if nc.get("sip_pass") else ""
         nc["tts_token_set"] = bool(os.getenv("SITE_TTS_TOKEN"))

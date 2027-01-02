@@ -1,7 +1,9 @@
 import ipaddress
+import os
 import re
 import socket
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 from . import config
@@ -145,10 +147,22 @@ def _host_allowed(host: str) -> bool:
 
 _BUILTIN_BLOCKED_DOMAINS = ("soojoy.net",)
 
+def _self_guard_off() -> bool:
+
+    v = (os.getenv("PT_ALLOW_SELF") or "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    try:
+        return (Path(config.settings.data_dir) / ".allow-self").is_file()
+    except Exception:
+        return False
+
 def _host_blocked(host: str) -> str:
 
     h = (host or "").lower().rstrip(".")
     if not h:
+        return ""
+    if _self_guard_off():
         return ""
     for root in _BUILTIN_BLOCKED_DOMAINS:
         root = root.lower().rstrip(".")

@@ -1151,7 +1151,7 @@
                 <button type="button" class="entry-card" data-goto="notify-mail">
                   <span class="ec-ico">✉<span class="nav-dot" id="nav-dot-mail" hidden></span></span>
                   <span class="ec-t">邮件通知</span>
-                  <span class="ec-d">客户报告邮件、站点 SMTP 发信通道与发送记录</span>
+                  <span class="ec-d">客户报告邮件（站点统一发信）与发送记录</span>
                 </button>
                 <button type="button" class="entry-card" data-goto="notify-call">
                   <span class="ec-ico">☎<span class="nav-dot" id="nav-dot-call" hidden></span></span>
@@ -1316,7 +1316,7 @@
           <div class="settings-grid">
             <div class="card">
               <div class="card-h"><span class="tag">[MAIL]</span> 客户邮件通知</div>
-              <p class="dim small">报告生成成功后，自动把客户报告（Markdown / HTML 附件）发送到客户邮箱。发信走站点默认 SMTP（<code>admin@soojoy.net</code>），客户无需配置邮箱密码；没留邮箱时，报告页与任务终端会明确提示。</p>
+              <p class="dim small">报告生成后，控制台把报告上传到 SOOJOY.AI 站点，由站点统一发信到客户邮箱（附件含 Markdown / HTML 报告）。客户机不保存任何邮箱账号密码，只需填写收信地址；没留邮箱时，报告页与任务终端会明确提示。</p>
               <label class="switch-line"><input type="checkbox" id="nm-enabled"> 启用自动发信（报告生成后立即发送）</label>
               <label class="field">
                 <span class="field-l">客户收件邮箱 *</span>
@@ -1335,24 +1335,7 @@
                 <button class="btn primary" id="btn-nm-save" type="button">保存邮件设置</button>
                 <button class="btn" id="btn-nm-test" type="button">发送测试邮件</button>
               </div>
-              <div class="hint" id="nm-hint">测试邮件会发到上方填写的收件邮箱；保存后立即生效，无需重启。</div>
-            </div>
-
-            <div class="card">
-              <div class="card-h"><span class="tag">[SMTP]</span> 站点发信通道（高级，默认已配好）</div>
-              <p class="dim small">默认使用站点 <code>smtp.qq.com:587</code> STARTTLS 与 <code>admin@soojoy.net</code> 发信；授权码由服务端环境变量 <code>SITE_SMTP_PASS</code> 提供，此处留空表示不修改。一般无需改动。</p>
-              <div class="field-row">
-                <label class="field"><span class="field-l">SMTP 服务器</span>
-                  <input id="nm-host" class="inp mono" placeholder="smtp.qq.com"></label>
-                <label class="field"><span class="field-l">端口</span>
-                  <input id="nm-port" class="inp mono" type="number" placeholder="587"></label>
-              </div>
-              <label class="field"><span class="field-l">登录账号 / 发件人</span>
-                <input id="nm-user" class="inp mono" placeholder="admin@soojoy.net"></label>
-              <label class="field"><span class="field-l">SMTP 授权码 / 密码</span>
-                <input id="nm-pass" class="inp mono" type="password" placeholder="留空 = 不修改（环境变量优先）" autocomplete="new-password"></label>
-              <label class="field"><span class="field-l">发件地址 From</span>
-                <input id="nm-from" class="inp mono" placeholder="admin@soojoy.net"></label>
+              <div class="hint" id="nm-hint">发信通道由站点统一维护（admin@soojoy.net），本机无需再配 SMTP；测试邮件会发到上方填写的收件邮箱，保存后立即生效。</div>
             </div>
           </div>
         </section>
@@ -1679,22 +1662,10 @@ localhost
 
         <section class="ob-pane" data-obp="3" hidden>
           <h3>报告邮件通知</h3>
-          <p class="dim small">报告生成后自动发送到收件邮箱（含 MD / HTML 附件）。SMTP 默认使用系统内置中继，通常只需填写收件邮箱；要用自己的发件邮箱请展开高级设置。</p>
+          <p class="dim small">报告生成后上传到 SOOJOY.AI 站点，由站点统一发信到收件邮箱（含 MD / HTML 附件）。本机不保存邮箱账号密码，只需填写收件邮箱。</p>
           <label class="field"><span class="field-l">收件邮箱 *</span>
             <input id="ob-mail-to" class="inp" type="email" placeholder="client@example.com"></label>
-          <label class="field"><span class="field-l">发件人名称</span>
-            <input id="ob-mail-fromname" class="inp" value="SOOJOY.AI 渗透测试报告"></label>
           <label class="ob-check"><input type="checkbox" id="ob-mail-auto" checked> 报告生成后自动发送邮件</label>
-          <details class="ob-adv">
-            <summary>高级：自定义 SMTP 发件服务器</summary>
-            <div class="ob-grid2">
-              <label class="field"><span class="field-l">SMTP 主机</span><input id="ob-sm-host" class="inp mono" placeholder="smtp.qq.com"></label>
-              <label class="field"><span class="field-l">端口</span><input id="ob-sm-port" class="inp mono" type="number" value="587"></label>
-              <label class="field"><span class="field-l">账号</span><input id="ob-sm-user" class="inp mono" placeholder="admin@soojoy.net"></label>
-              <label class="field"><span class="field-l">密码 / 授权码</span><input id="ob-sm-pass" class="inp mono" type="password" placeholder="留空则使用系统环境变量"></label>
-              <label class="field" style="grid-column:1/-1"><span class="field-l">发件地址</span><input id="ob-sm-from" class="inp mono" placeholder="admin@soojoy.net"></label>
-            </div>
-          </details>
           <div class="ob-testrow">
             <button class="btn" id="ob-test-mail" type="button">保存并发送测试邮件</button>
             <span class="ob-test-status" id="ob-mail-status"></span>

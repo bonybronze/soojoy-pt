@@ -205,6 +205,9 @@ button.mini:disabled,.mini:disabled,#btn-task-followup:disabled{opacity:.45;curs
 }
 .inp::placeholder{color:#3c4650}
 .inp:focus{border-color:rgba(63,208,122,.55);background:rgba(11,17,23,.66);box-shadow:0 0 0 3px rgba(63,208,122,.08)}
+tr.rp-mail-tr td{background:rgba(63,208,122,.04)}
+.rp-mail-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:4px 2px}
+.rp-mail-bar .rp-mail-inp{width:260px;max-width:52vw;font-size:14.4px;padding:6px 10px}
 textarea.inp{resize:vertical;line-height:1.7}
 select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:30px}
 .mono{font-family:var(--mono)}

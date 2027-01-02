@@ -2603,7 +2603,9 @@ async function loadReports() {
     empty.style.display = reports.length ? "none" : "";
     reports.forEach((rp) => {
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${esc(rp.host || "-")}</td>
+      const runs = rp.runs || 1;
+      const runTxt = runs > 1 ? ` <span class="dim small">· ${runs} 次复测</span>` : "";
+      tr.innerHTML = `<td>${esc(rp.host || "-")}${runTxt}</td>
         <td class="mono">${esc(rp.id)}</td>
         <td class="mono">${esc(fmtTime(rp.created))}</td>
         <td class="mono">${esc(fmtSize(rp.size))}</td>
@@ -2613,6 +2615,8 @@ async function loadReports() {
           <a class="mini ghost" href="${esc(rp.md_url)}" download title="Markdown 源文件">MD</a>
           <button type="button" class="mini" data-fu-auto="${esc(rp.id)}">自动续打</button>
           <button type="button" class="mini" data-fu-manual="${esc(rp.id)}">手动续打</button>
+          <button type="button" class="mini" data-rp-regen="${esc(rp.id)}" title="用该目标最新一次任务的完整记录重写这份报告">重新生成</button>
+          <button type="button" class="mini" data-rp-mail="${esc(rp.id)}" title="把这份报告（MD + HTML）发到指定邮箱">发邮箱</button>
         </td>`;
       tbody.appendChild(tr);
     });
@@ -2626,9 +2630,114 @@ function bindReports() {
   tb.addEventListener("click", (e) => {
     const a = e.target.closest("[data-fu-auto]");
     const m = e.target.closest("[data-fu-manual]");
+    const g = e.target.closest("[data-rp-regen]");
+    const ml = e.target.closest("[data-rp-mail]");
+    const mg = e.target.closest("[data-rp-mail-go]");
+    const mc = e.target.closest("[data-rp-mail-cancel]");
     if (a) openFollowupView(a.dataset.fuAuto, "auto");
     else if (m) openFollowupView(m.dataset.fuManual, "manual");
+    else if (g) regenerateReport(g.dataset.rpRegen, g);
+    else if (ml) openReportMailRow(ml.dataset.rpMail, ml);
+    else if (mg) sendReportMail(mg.dataset.rpMailGo, mg);
+    else if (mc) closeReportMailRow(mc);
   });
+  tb.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const inp = e.target.closest("[data-rp-mail-input]");
+    if (!inp) return;
+    const go = inp.closest("tr").querySelector("[data-rp-mail-go]");
+    if (go) sendReportMail(go.dataset.rpMailGo, go);
+  });
+}
+
+function reportMailDefault() {
+  const el = $("nm-to");
+  return el && el.value ? el.value.trim() : "";
+}
+
+function openReportMailRow(tid, btn) {
+  if (!tid) return;
+  const tr = btn.closest("tr");
+  if (!tr) return;
+  const nx = tr.nextElementSibling;
+  if (nx && nx.classList.contains("rp-mail-tr")) nx.remove();
+  const row = document.createElement("tr");
+  row.className = "rp-mail-tr";
+  row.innerHTML = `<td colspan="5"><div class="rp-mail-bar">
+      <span class="dim small">发送报告到邮箱</span>
+      <input class="inp rp-mail-inp" type="email" data-rp-mail-input placeholder="client@example.com" value="${esc(reportMailDefault())}" />
+      <button type="button" class="mini" data-rp-mail-go="${esc(tid)}">发送</button>
+      <button type="button" class="mini ghost" data-rp-mail-cancel>取消</button>
+      <span class="dim small" data-rp-mail-tip>附件：该报告的 MD 与 HTML，由站点邮件服务投递</span>
+    </div></td>`;
+  tr.after(row);
+  const inp = row.querySelector("[data-rp-mail-input]");
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+function closeReportMailRow(el) {
+  if (!el) return;
+  const row = (el.classList && el.classList.contains("rp-mail-tr"))
+    ? el
+    : (el.closest ? el.closest("tr.rp-mail-tr") : null);
+  if (row) row.remove();
+}
+
+async function sendReportMail(tid, btn) {
+  const bar = btn.closest(".rp-mail-bar");
+  const inp = bar ? bar.querySelector("[data-rp-mail-input]") : null;
+  const tip = bar ? bar.querySelector("[data-rp-mail-tip]") : null;
+  const to = inp ? inp.value.trim() : "";
+  if (!to) { if (tip) tip.textContent = "请填写收件邮箱"; return; }
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "发送中…";
+  if (tip) tip.textContent = "正在通过站点邮件服务投递…";
+  try {
+    const r = await api(`/api/reports/${encodeURIComponent(tid)}/mail`, {
+      method: "POST",
+      body: JSON.stringify({ to }),
+    });
+    if (!r.ok) throw new Error(r.error || "发送失败");
+    toast(`报告已发送到 ${r.to}（附件 ${(r.attachments || []).length} 个）`, "ok", 6000);
+    if (tip) tip.textContent = "已发送，可在「设置 → 通知」的发送记录里核对";
+    closeReportMailRow(btn);
+  } catch (e) {
+    if (tip) tip.textContent = e.message || "发送失败";
+    toast(e.message || "发送失败", "err", 6000);
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function regenerateReport(tid, btn) {
+  if (!tid) return;
+  const old = (state.reports || []).find((r) => r.id === tid);
+  const oldCreated = old ? old.created : 0;
+  if (btn) { btn.disabled = true; btn.textContent = "生成中…"; }
+  toast("正在用完整记录重写这份报告，约需 1–3 分钟，完成后自动刷新", "info", 6000);
+  try {
+    const r = await api(`/api/reports/${encodeURIComponent(tid)}/regenerate`, { method: "POST", body: "{}" });
+    if (!r.ok) throw new Error(r.error || "重新生成失败");
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "重新生成"; }
+    toast(e.message || "重新生成失败", "err", 6000);
+    return;
+  }
+  for (let i = 0; i < 60; i++) {
+    await new Promise((res) => setTimeout(res, 6000));
+    try {
+      const r = await api("/api/reports");
+      const now = (r.reports || []).find((x) => x.id === tid);
+      if (now && now.created !== oldCreated) {
+        toast("报告已重新生成，可在线查看或下载", "ok", 5000);
+        loadReports();
+        return;
+      }
+    } catch {  }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "重新生成"; }
+  toast("重新生成仍在后台进行，稍后点「刷新」查看", "warn", 6000);
 }
 
 function fuInlineBtn(tid) {
@@ -2924,19 +3033,8 @@ function notifyMailFromForm() {
     enabled: nmGetChk("nm-enabled"),
     to: nmGetVal("nm-to").trim(),
     cc: nmGetVal("nm-cc").trim(),
-
-    from_name: "SOOJOY.AI 渗透测试报告",
-    subject_prefix: "【SOOJOY.AI 渗透测试报告】",
     attach_html: nmGetChk("nm-attach-html", true),
     attach_md: nmGetChk("nm-attach-md", true),
-    smtp_host: nmGetVal("nm-host").trim(),
-    smtp_port: Number(nmGetVal("nm-port")) || 587,
-    smtp_user: nmGetVal("nm-user").trim(),
-    smtp_from: nmGetVal("nm-from").trim(),
-    smtp_pass: nmGetVal("nm-pass"),
-
-    site_log_enabled: true,
-    site_log_content: true,
   };
 }
 function notifyCallFromForm() {
@@ -2978,14 +3076,6 @@ function fillNotifyForms(n) {
   nmSetVal("nm-cc", m.cc || "");
   nmSetChk("nm-attach-html", m.attach_html !== false);
   nmSetChk("nm-attach-md", m.attach_md !== false);
-  nmSetVal("nm-host", m.smtp_host || "");
-  nmSetVal("nm-port", m.smtp_port || 587);
-  nmSetVal("nm-user", m.smtp_user || "");
-  nmSetVal("nm-from", m.smtp_from || "");
-  nmSetVal("nm-pass", "");
-  nmSetPh("nm-pass", m.smtp_pass_set
-    ? "已保存授权码（留空不修改；环境变量优先）"
-    : "未配置，可填站点 SMTP 授权码（留空则用环境变量）");
 
   nmSetChk("nc-enabled", c.enabled);
   nmSetVal("nc-host", c.sip_host || "");
@@ -6566,7 +6656,7 @@ const TCM = {
       { n: 1, name: "AI 提供商与密钥", desc: "厂商 / Base URL / 模型 / API Key / 连接测试", run: () => this.wizAi() },
       { n: 2, name: "授权白名单", desc: "增删目标，白名单内全权免确认", run: () => this.wizAllow() },
       { n: 3, name: "扫描偏好", desc: "档位 / Web 检查 / 漏洞脚本 / AI 总结", run: () => this.wizScanPref() },
-      { n: 4, name: "邮件通知", desc: "SMTP / 收件人 / 附件 / 测试邮件", run: () => this.wizMail() },
+      { n: 4, name: "邮件通知", desc: "收件人 / 附件 / 测试邮件（站点统一发信）", run: () => this.wizMail() },
       { n: 5, name: "电话通知（SIP）", desc: "SIP 服务器 / 分机 / 被叫号码 / 测试呼叫", run: () => this.wizCall() },
       { n: 6, name: "系统更新", desc: "检查 / 更新 / 强制重装 / 备份回滚", run: () => this.cmdUpdate([]), tag: hasUpd ? "有新版本 " + _upd.latest : "" },
       { n: 7, name: "意见反馈", desc: "分类 / 内容 / 联系方式，提交给站长", run: () => this.wizFeedback() },
@@ -6736,18 +6826,11 @@ const TCM = {
     notifyData = n.notify || {};
     const m = notifyData.mail || {};
     this.wzStart({
-      tag: "MAIL", title: "[SETTINGS] 邮件通知（SMTP）",
+      tag: "MAIL", title: "[SETTINGS] 邮件通知（站点统一发信）",
       steps: [
         { key: "enabled", q: "启用邮件通知？", type: "confirm", def: !!m.enabled },
         { key: "to", q: "收件邮箱（客户报告发送地址）", def: m.to || "", validate: (v, a) => (a.enabled && !v) ? "启用邮件时必须填写收件邮箱" : "" },
         { key: "cc", q: "抄送（可空）", def: m.cc || "", required: false },
-        { key: "from_name", q: "发件人名称（可空）", def: m.from_name || "", required: false },
-        { key: "subject_prefix", q: "邮件标题前缀（可空）", def: m.subject_prefix || "", required: false },
-        { key: "host", q: "SMTP 服务器", def: m.smtp_host || "", validate: (v, a) => (a.enabled && !v) ? "启用邮件时必须填写 SMTP 服务器" : "" },
-        { key: "port", q: "SMTP 端口", def: String(m.smtp_port || 587) },
-        { key: "user", q: "SMTP 用户名", def: m.smtp_user || "", validate: (v, a) => (a.enabled && !v) ? "启用邮件时必须填写 SMTP 用户名" : "" },
-        { key: "from", q: "发件邮箱", def: m.smtp_from || "", validate: (v, a) => (a.enabled && !v) ? "启用邮件时必须填写发件邮箱" : "" },
-        { key: "pass", q: "SMTP 授权码/密码（留空不修改；环境变量优先）", type: "password", allowEmpty: true, def: "" },
         { key: "html", q: "附件包含 HTML 报告？", type: "confirm", def: m.attach_html !== false },
         { key: "md", q: "附件包含 Markdown 报告？", type: "confirm", def: m.attach_md !== false },
         { key: "auto", q: "报告生成后自动发送？", type: "confirm", def: n.auto_on_report !== false },
@@ -6755,9 +6838,8 @@ const TCM = {
       ],
       onDone: async (a) => {
         const mail = {
-          enabled: a.enabled, to: a.to, cc: a.cc, from_name: a.from_name, subject_prefix: a.subject_prefix,
+          enabled: a.enabled, to: a.to, cc: a.cc,
           attach_html: a.html, attach_md: a.md,
-          smtp_host: a.host, smtp_port: Number(a.port) || 587, smtp_user: a.user, smtp_from: a.from, smtp_pass: a.pass,
         };
         const r = await api("/api/notify/config", { method: "PUT", body: JSON.stringify({ notify: { auto_on_report: a.auto, mail } }) });
         notifyData = r.notify || {};
@@ -9278,7 +9360,7 @@ const Onboard = {
     if (i === 3) {
       if (!this.mailTested && !this.skipped.mail) {
         const ok = await this.testMail();
-        if (!ok) { toast("测试邮件未成功，可检查收件地址 / SMTP，或点“稍后配置”继续", "warn", 5000); return; }
+        if (!ok) { toast("测试邮件未成功，可检查收件地址，或点“稍后配置”继续", "warn", 5000); return; }
       }
       this.go(4); return;
     }
@@ -9358,18 +9440,10 @@ const Onboard = {
     this.$("ob-key").value = "";
     this.$("ob-key").placeholder = pm.has_key ? ("已保存 " + (pm.key_tail || "***") + "，留空表示不修改") : "sk-...（请输入 API Key）";
     const n = s.notify || {}, m = n.mail || {};
-    const DEFAULT_FROM = "SOOJOY.AI 渗透测试报告";
     this.$("ob-mail-to").value = m.to || "";
     const ccEl = this.$("ob-mail-cc");
     if (ccEl) ccEl.value = m.cc || "";
-
-    this.$("ob-mail-fromname").value = (!m.from_name || m.from_name === "soojoy 安全报告") ? DEFAULT_FROM : m.from_name;
     this.$("ob-mail-auto").checked = n.auto_on_report !== false;
-    this.$("ob-sm-host").value = m.smtp_host || "";
-    this.$("ob-sm-port").value = m.smtp_port || 587;
-    this.$("ob-sm-user").value = m.smtp_user || "";
-    this.$("ob-sm-pass").value = "";
-    this.$("ob-sm-from").value = m.smtp_from || "";
     const clientEl = this.$("ob-client");
     if (clientEl) clientEl.value = s.client_name || "";
     this.mode = s.ui_mode === "novice" ? "novice" : "expert";
@@ -9446,12 +9520,6 @@ const Onboard = {
       mail: {
         enabled: auto,
         to: this.$("ob-mail-to").value.trim(),
-        from_name: this.$("ob-mail-fromname").value.trim(),
-        smtp_host: this.$("ob-sm-host").value.trim(),
-        smtp_port: Number(this.$("ob-sm-port").value) || 587,
-        smtp_user: this.$("ob-sm-user").value.trim(),
-        smtp_pass: this.$("ob-sm-pass").value,
-        smtp_from: this.$("ob-sm-from").value.trim(),
       },
     };
   },
