@@ -76,6 +76,48 @@ def compact_tool_messages(messages: list, keep_recent: int = 8,
     return messages
 
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+_FOLLOWUP_CTX_MARK = "【二次渗透上下文"
+_TASK_MARK = "本次任务："
+_FOLLOWUP_CTX_LIMIT = 9000
+
+
+def _shrink_context(messages, keep_recent: int = 3, old_limit: int = 1500,
+                    head: int = 700, tail: int = 300) -> int:
+    if not messages:
+        return 0
+    before = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, str):
+            before += len(c)
+    compact_tool_messages(messages, keep_recent=keep_recent, old_limit=old_limit,
+                          head=head, tail=tail)
+    for m in messages:
+        if m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if not isinstance(c, str):
+            continue
+        i = c.find(_FOLLOWUP_CTX_MARK)
+        j = c.find(_TASK_MARK)
+        if i < 0 or j <= i:
+            continue
+        body = c[i:j]
+        if len(body) <= _FOLLOWUP_CTX_LIMIT:
+            continue
+        keep_head = int(_FOLLOWUP_CTX_LIMIT * 0.6)
+        keep_tail = int(_FOLLOWUP_CTX_LIMIT * 0.35)
+        m["content"] = (
+            c[:i] + body[:keep_head]
+            + "\n\n……（上下文过长已自动精简，完整报告与执行记录见报告中心 / 任务回放）……\n\n"
+            + body[-keep_tail:] + c[j:]
+        )
+    after = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, str):
+            after += len(c)
+    return max(0, before - after)
 
 def _is_retryable_llm_error(e: Exception) -> bool:
     status = getattr(e, "status_code", None)
@@ -419,6 +461,11 @@ async def run_agent(
             max_switch = int(model_chain.chain_cfg().get("max_switch", 3) or 3)
             switched = 0
             attempt = 0
+            idle_base = float(getattr(s, "llm_stream_idle_timeout", 90) or 90)
+            idle_max = float(getattr(s, "llm_stream_idle_timeout_max", 150) or 150)
+            idle_retries = int(getattr(s, "llm_stream_idle_retries", 2) or 0)
+            turn_idle = idle_base
+            idle_tries = 0
             while True:
                 attempt += 1
                 try:
@@ -427,7 +474,7 @@ async def run_agent(
                         model=current["model"],
                         messages=messages,
                         tools_schema=tools.available_schemas(),
-                        idle_timeout=float(getattr(s, "llm_stream_idle_timeout", 90) or 90),
+                        idle_timeout=turn_idle,
                         tid=tid, turn=turn, mgr=mgr,
                     )
                 except Exception as e:
@@ -438,6 +485,26 @@ async def run_agent(
                         )
                         return
                     started = bool(getattr(e, "stream_started", False))
+                    if isinstance(e, TimeoutError) and idle_tries < idle_retries:
+                        idle_tries += 1
+                        saved = 0
+                        if idle_tries == 1:
+                            turn_idle = min(max(turn_idle * 1.5, turn_idle + 30), idle_max)
+                            note = (f"模型 {int(idle_base)} 秒没有输出，已把单轮等待放宽到 "
+                                    f"{int(turn_idle)} 秒自动重试（第 {idle_tries}/{idle_retries} 次）")
+                        else:
+                            saved = _shrink_context(messages)
+                            note = ("模型仍没有输出，已精简历史工具输出与续打上下文"
+                                    f"（省约 {saved} 字）后重试（第 {idle_tries}/{idle_retries} 次）")
+                        mgr.emit(tid, "agent.retry", {
+                            "attempt": idle_tries, "max": idle_retries, "wait": 3,
+                            "turn": turn, "reason": "idle_timeout",
+                            "saved_chars": saved,
+                            "model": f"{current['provider']}/{current['model']}",
+                            "message": note,
+                        })
+                        await asyncio.sleep(3)
+                        continue
                     if started or not _is_retryable_llm_error(e):
                         raise
 

@@ -17,6 +17,8 @@ class Settings:
         self.llm_timeout = int(os.getenv("LLM_TIMEOUT", "120"))
 
         self.llm_stream_idle_timeout = int(os.getenv("LLM_STREAM_IDLE_TIMEOUT", "90"))
+        self.llm_stream_idle_timeout_max = int(os.getenv("LLM_STREAM_IDLE_TIMEOUT_MAX", "150"))
+        self.llm_stream_idle_retries = int(os.getenv("LLM_STREAM_IDLE_RETRIES", "2"))
 
         self.llm_stream_retries = int(os.getenv("LLM_STREAM_RETRIES", "3"))
 

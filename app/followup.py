@@ -7,9 +7,20 @@ from . import access_hosts, events, findings, reporting
 from .runtime_settings import REPORTS_DIR
 
 _TID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
-_REPORT_MD_LIMIT = 12000
+_REPORT_MD_LIMIT = 8000
 _TRANSCRIPT_LIMIT = 12000
+_TRANSCRIPT_BUDGET = 8000
+_LEDGER_BUDGET = 6000
 _MAX_HOSTS = 20
+_CLIP_MARK = "\n\n……（中间较长已省略，完整内容见报告中心或任务事件回放）……\n\n"
+
+
+def _clip(text: str, limit: int, tail_ratio: float = 0.4) -> str:
+    if not text or len(text) <= limit:
+        return text
+    tail = int(limit * tail_ratio)
+    head = max(0, limit - tail)
+    return text[:head] + _CLIP_MARK + (text[-tail:] if tail > 0 else "")
 
 def valid_tid(tid: str) -> bool:
     return bool(tid) and bool(_TID_RE.match(tid)) and ".." not in tid
@@ -37,7 +48,7 @@ def read_report_md(tid: str, limit: int = _REPORT_MD_LIMIT) -> str:
     except Exception:
         return ""
     if len(text) > limit:
-        text = text[:limit] + "\n\n……（报告较长已截断，完整内容请在报告中心下载 Markdown）"
+        text = _clip(text, limit)
     return text
 
 def related_hosts(tid: str, limit: int = _MAX_HOSTS) -> list[dict]:
@@ -87,6 +98,7 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
     if include_transcript:
         try:
             transcript = reporting._transcript(tid, limit=_TRANSCRIPT_LIMIT) or ""
+            transcript = _clip(transcript, _TRANSCRIPT_BUDGET, 0.65)
         except Exception:
             transcript = ""
     hosts = related_hosts(tid) if include_hosts else []
@@ -136,7 +148,7 @@ def build_context(tid: str, *, focus: str = "", include_transcript: bool = True,
         parts += [
             "四、历史漏洞台账（含本任务与续打链上全部历史落账，每条都带原始请求/响应与复测状态；"
             "续测必须逐条结论，编号直接取自本表）",
-            ledger[:8000],
+            ledger[:6000],
             "",
         ]
     parts += [
